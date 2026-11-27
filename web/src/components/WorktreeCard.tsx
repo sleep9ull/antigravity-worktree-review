@@ -393,14 +393,18 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     const visibleFiles = expanded ? files : files.slice(0, DEFAULT_VISIBLE_FILES);
     const hiddenCount = files.length - DEFAULT_VISIBLE_FILES;
     return (
-      <>
-        {visibleFiles.map((f) => renderFileRow(f, stagedGroup))}
+      <div className="file-section">
+        <div className={`file-list-scroll ${expanded ? 'expanded' : ''}`}>
+          {visibleFiles.map((f) => renderFileRow(f, stagedGroup))}
+        </div>
         {hiddenCount > 0 && (
           <button type="button" className="show-more-btn" onClick={onToggle}>
-            {expanded ? 'Show less' : `Show more (${hiddenCount} more)`}
+            {expanded
+              ? `Show less (showing all ${files.length})`
+              : `Show more (${hiddenCount} more)`}
           </button>
         )}
-      </>
+      </div>
     );
   };
 
@@ -719,7 +723,18 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             <>
               {stagedFiles.length > 0 && (
                 <>
-                  <div className="file-group-label">Staged Changes ({stagedFiles.length})</div>
+                  <div className="file-group-label">
+                    <span>Staged Changes ({stagedFiles.length})</span>
+                    {stagedFiles.length > DEFAULT_VISIBLE_FILES && (
+                      <button
+                        type="button"
+                        className="file-group-toggle"
+                        onClick={() => setShowAllStaged((v) => !v)}
+                      >
+                        {showAllStaged ? 'Show less' : 'Show all'}
+                      </button>
+                    )}
+                  </div>
                   {renderFileSection(stagedFiles, true, showAllStaged, () =>
                     setShowAllStaged((v) => !v),
                   )}
@@ -727,7 +742,18 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               )}
               {unstagedFiles.length > 0 && (
                 <>
-                  <div className="file-group-label">Changes ({unstagedFiles.length})</div>
+                  <div className="file-group-label">
+                    <span>Changes ({unstagedFiles.length})</span>
+                    {unstagedFiles.length > DEFAULT_VISIBLE_FILES && (
+                      <button
+                        type="button"
+                        className="file-group-toggle"
+                        onClick={() => setShowAllChanges((v) => !v)}
+                      >
+                        {showAllChanges ? 'Show less' : 'Show all'}
+                      </button>
+                    )}
+                  </div>
                   {renderFileSection(unstagedFiles, false, showAllChanges, () =>
                     setShowAllChanges((v) => !v),
                   )}

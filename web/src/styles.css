@@ -296,6 +296,7 @@ textarea {
 
 /* Worktree card */
 .wt-card {
+  flex-shrink: 0;
   border: 1px solid var(--border-primary);
   border-radius: 8px;
   background: var(--bg-primary);
@@ -605,6 +606,10 @@ textarea {
 
 /* File list */
 .file-group-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
   padding: 4px 10px;
   font-size: 10.5px;
   font-weight: 600;
@@ -613,6 +618,41 @@ textarea {
   color: var(--text-tertiary);
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-secondary);
+}
+
+.file-section + .file-group-label {
+  border-top: 1px solid var(--border-secondary);
+}
+
+.file-group-toggle {
+  border: none;
+  background: transparent;
+  color: var(--text-info);
+  font-size: 10.5px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.file-group-toggle:hover {
+  text-decoration: underline;
+}
+
+.file-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.file-list-scroll {
+  display: block;
+}
+
+.file-list-scroll.expanded {
+  max-height: min(420px, 55vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .file-row {
@@ -648,8 +688,8 @@ textarea {
   background: var(--bg-tertiary);
 }
 
-.wt-body > .file-row:last-child,
-.wt-body > .show-more-btn:last-child {
+.wt-body > .file-section:last-child > .show-more-btn:last-child,
+.wt-body > .file-section:last-child > .file-list-scroll:last-child > .file-row:last-child {
   border-bottom-left-radius: 7px;
   border-bottom-right-radius: 7px;
 }
