@@ -374,9 +374,9 @@ textarea {
   color: var(--text-primary);
   font-family: var(--font-mono);
   font-weight: 500;
-  max-width: 190px;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  max-width: 100%;
+  white-space: normal;
+  word-break: break-all;
 }
 
 .badge-pr-open {
@@ -409,7 +409,7 @@ textarea {
 
 .wt-path-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 6px;
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -417,9 +417,11 @@ textarea {
 }
 
 .wt-path-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+  word-break: break-all;
+  line-height: 1.35;
   flex: 1;
 }
 
@@ -516,6 +518,25 @@ textarea {
 
 .file-row:last-child {
   border-bottom: none;
+}
+
+.show-more-btn {
+  display: block;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-top: 1px solid var(--border-secondary);
+  background: var(--bg-secondary);
+  color: var(--text-info);
+  font-size: 11px;
+  font-weight: 500;
+  text-align: center;
+  cursor: pointer;
+  transition: background 0.12s ease;
+}
+
+.show-more-btn:hover {
+  background: var(--bg-tertiary);
 }
 
 .file-row:hover {

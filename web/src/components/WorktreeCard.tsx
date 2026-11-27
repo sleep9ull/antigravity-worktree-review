@@ -1,5 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import type { FileEntry, PrLookupResult, WorktreeStatus } from '../types';
+
+const DEFAULT_VISIBLE_FILES = 10;
 
 interface WorktreeCardProps {
   worktree: WorktreeStatus;
@@ -122,6 +124,15 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [amend, setAmend] = useState(false);
   const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
+  const [showAllStaged, setShowAllStaged] = useState(false);
+  const [showAllChanges, setShowAllChanges] = useState(false);
+  const [showAllBranch, setShowAllBranch] = useState(false);
+
+  useEffect(() => {
+    setShowAllStaged(false);
+    setShowAllChanges(false);
+    setShowAllBranch(false);
+  }, [worktree.worktreePath, diffMode]);
 
   const isPinned = worktree.sources.includes('pinned');
   const isBusy = busyAction !== null && busyAction.startsWith(`${worktree.worktreePath}::`);
@@ -286,6 +297,26 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
           )}
         </span>
       </div>
+    );
+  };
+
+  const renderFileSection = (
+    files: FileEntry[],
+    stagedGroup: boolean,
+    expanded: boolean,
+    onToggle: () => void,
+  ) => {
+    const visibleFiles = expanded ? files : files.slice(0, DEFAULT_VISIBLE_FILES);
+    const hiddenCount = files.length - DEFAULT_VISIBLE_FILES;
+    return (
+      <>
+        {visibleFiles.map((f) => renderFileRow(f, stagedGroup))}
+        {hiddenCount > 0 && (
+          <button type="button" className="show-more-btn" onClick={onToggle}>
+            {expanded ? 'Show less' : `Show more (${hiddenCount} more)`}
+          </button>
+        )}
+      </>
     );
   };
 
@@ -478,18 +509,24 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               {stagedFiles.length > 0 && (
                 <>
                   <div className="file-group-label">Staged Changes ({stagedFiles.length})</div>
-                  {stagedFiles.map((f) => renderFileRow(f, true))}
+                  {renderFileSection(stagedFiles, true, showAllStaged, () =>
+                    setShowAllStaged((v) => !v),
+                  )}
                 </>
               )}
               {unstagedFiles.length > 0 && (
                 <>
                   <div className="file-group-label">Changes ({unstagedFiles.length})</div>
-                  {unstagedFiles.map((f) => renderFileRow(f, false))}
+                  {renderFileSection(unstagedFiles, false, showAllChanges, () =>
+                    setShowAllChanges((v) => !v),
+                  )}
                 </>
               )}
             </>
           ) : (
-            worktree.files.map((f) => renderFileRow(f, false))
+            renderFileSection(worktree.files, false, showAllBranch, () =>
+              setShowAllBranch((v) => !v),
+            )
           )}
         </div>
       )}
