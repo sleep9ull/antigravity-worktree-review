@@ -63,6 +63,7 @@ export function cleanCandidatePath(raw) {
   }
   if (!s.startsWith('/')) return '';
   if (s.includes('\0') || s.length > 1024) return '';
+  if (/[*?^|]/.test(s) || s.includes('[^')) return '';
   return s;
 }
 
@@ -515,18 +516,14 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
       customTranscriptPath = ev.transcriptPath;
     }
     const kind = ev?.kind && SOURCE_PRIORITY[ev.kind] !== undefined ? ev.kind : 'command';
-    if (Array.isArray(ev?.paths)) {
+    const hasExplicitPaths = Array.isArray(ev?.paths) && ev.paths.length > 0;
+    if (hasExplicitPaths) {
       for (const p of ev.paths) {
         observations.push({ rawPath: p, source: kind, isPinned: false });
       }
     }
-    if (ev?.cwd) {
+    if (ev?.cwd && ev?.event === 'PostToolUse' && kind === 'command' && !hasExplicitPaths) {
       observations.push({ rawPath: ev.cwd, source: kind, isPinned: false });
-    }
-    if (Array.isArray(ev?.workspacePaths)) {
-      for (const wp of ev.workspacePaths) {
-        observations.push({ rawPath: wp, source: 'mentioned', isPinned: false });
-      }
     }
   }
 

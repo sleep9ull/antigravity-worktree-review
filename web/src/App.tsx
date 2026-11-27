@@ -386,11 +386,11 @@ export const App: React.FC = () => {
       let target = selectedSessionId;
       if (Array.isArray(sc?.sessions)) {
         setSessions(sc.sessions);
-        if (prefs.followLatest && sc.sessions.length > 0) {
-          const latestId =
+        if (!target && sc.sessions.length > 0) {
+          const fallbackId =
             sc.sessions.find((s) => s.runState === 'RUN_STATE_RUNNING')?.id ?? sc.sessions[0].id;
-          target = latestId;
-          setSelectedSessionId(latestId);
+          target = fallbackId;
+          setSelectedSessionId(fallbackId);
         }
       }
       if (target) {

@@ -35,6 +35,7 @@ function cleanPathToken(raw) {
   }
   if (!s.startsWith('/')) return '';
   if (s.includes('\0') || s.length > 1024) return '';
+  if (/[*?^|]/.test(s) || s.includes('[^')) return '';
   return s;
 }
 
@@ -161,15 +162,6 @@ function extractPathsFromHook(payload) {
   const cmd = args.CommandLine ?? args.commandLine ?? args.command ?? '';
   if (typeof cmd === 'string' && cmd) {
     extractCommandPaths(cmd, paths, typeof payload?.cwd === 'string' ? payload.cwd : '');
-  }
-
-  if (typeof payload?.cwd === 'string') {
-    addCandidate(paths, payload.cwd);
-  }
-  if (Array.isArray(payload?.workspacePaths)) {
-    for (const wp of payload.workspacePaths) {
-      addCandidate(paths, wp);
-    }
   }
 
   return {

@@ -36,6 +36,7 @@ async function run() {
   const repoBCustomWt = join(tmpRoot, 'custom-wt-zone', 'wt-feature-b');
   const repoCMain = join(tmpRoot, 'repos', 'repo-c');
   const repoCAgyWt = join(tmpRoot, '.gemini', 'antigravity', 'worktrees', 'repo-c', 'feat-wt');
+  const repoUnrelated = join(tmpRoot, 'repos', 'repo-unrelated');
   const noiseBrainDir = join(tmpRoot, '.gemini', 'antigravity', 'brain', 'noise-repo');
   const convId = '11111111-2222-3333-4444-555555555555';
 
@@ -86,6 +87,13 @@ async function run() {
     git(repoCMain, ['worktree', 'add', '-b', 'feat-wt', repoCAgyWt]);
     writeFileSync(join(repoCAgyWt, 'c.txt'), 'c modified in agy worktree\n');
 
+    // Untouched sibling repo in project workspacePaths must not leak into session worktrees
+    mkdirSync(repoUnrelated, { recursive: true });
+    git(repoUnrelated, ['init', '-b', 'main']);
+    writeFileSync(join(repoUnrelated, 'u.txt'), 'untouched\n');
+    git(repoUnrelated, ['add', '-A']);
+    git(repoUnrelated, ['commit', '-m', 'init repo-unrelated']);
+
     // Noise git repo under .gemini/antigravity/brain/ must remain ignored
     mkdirSync(noiseBrainDir, { recursive: true });
     git(noiseBrainDir, ['init', '-b', 'main']);
@@ -95,7 +103,7 @@ async function run() {
     const hookPayload1 = {
       conversationId: convId,
       hookEventName: 'SessionStart',
-      workspacePaths: [repoA],
+      workspacePaths: [repoA, repoUnrelated],
       cwd: repoA,
     };
     const t0 = Date.now();
@@ -109,6 +117,7 @@ async function run() {
     const hookPayload2 = {
       conversationId: convId,
       hookEventName: 'PostToolUse',
+      workspacePaths: [repoA, repoUnrelated],
       cwd: repoA,
       toolCall: {
         id: 'tc_1',
@@ -215,9 +224,11 @@ async function run() {
     const wtB = ov.worktrees.find((w) => w.worktreePath === repoBCustomWt);
     const wtC = ov.worktrees.find((w) => w.worktreePath === repoCAgyWt);
     const mainC = ov.worktrees.find((w) => w.worktreePath === repoCMain);
+    const unrelated = ov.worktrees.find((w) => w.worktreePath === repoUnrelated);
     const noiseBrain = ov.worktrees.find((w) => w.worktreePath === noiseBrainDir);
     assert.ok(wtA && wtB && wtC, 'repo-a, custom linked worktree, and .gemini/antigravity/worktrees linked worktree must be discovered');
     assert.equal(mainC, undefined, 'Unedited main checkout for repo-c must be suppressed when linked worktree is present');
+    assert.equal(unrelated, undefined, 'Untouched sibling repo in workspacePaths must not leak into session worktrees');
     assert.equal(noiseBrain, undefined, 'Repos under .gemini/antigravity/brain/ must remain ignored');
     assert.equal(wtA.isLinkedWorktree, false);
     assert.equal(wtB.isLinkedWorktree, true);

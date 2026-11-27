@@ -85,7 +85,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             type="button"
             className={`btn btn-xs ${followLatest ? 'btn-active' : ''}`}
             onClick={onToggleFollowLatest}
-            title="Automatically follow the latest active session when reopened"
+            title="Default to the latest active session when opening the panel (Refresh always stays on the selected session)"
           >
             Auto
           </button>
