@@ -448,6 +448,90 @@ async function run() {
     assert.ok(existsSync(join(repoCAgyWt, 'untracked-stash.txt')), 'stash_pop must restore untracked file');
     console.log('[ok] Git actions (sync, push, pull_rebase, merge_base, stash, stash_pop) verified');
 
+    // One-way pull_base from origin/main (must pull without pushing local ahead commits) + conflict & merge_abort
+    writeFileSync(join(repoBCustomWt, 'local-unpushed-only.txt'), 'stay local\n');
+    git(repoBCustomWt, ['add', 'local-unpushed-only.txt']);
+    git(repoBCustomWt, ['commit', '-m', 'local unpushed commit']);
+
+    writeFileSync(join(repoBMain, 'from-main-pull.txt'), 'pull base line\n');
+    git(repoBMain, ['add', 'from-main-pull.txt']);
+    git(repoBMain, ['commit', '-m', 'advance main for pull_base']);
+    git(repoBMain, ['push', 'origin', 'main']);
+
+    const prePullOv = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'uncommitted' },
+    });
+    const prePullWtB = prePullOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    assert.equal(prePullWtB.behindBase, 1, 'behindBase must reflect commits behind origin/main');
+
+    const pullBaseRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'pull_base' },
+    });
+    assert.ok(!pullBaseRes.isError, `pull_base failed: ${pullBaseRes.content?.[0]?.text}`);
+    assert.ok(existsSync(join(repoBCustomWt, 'from-main-pull.txt')), 'pull_base must merge origin/main into worktree');
+    git(repoBClone, ['pull', '--ff-only']);
+    assert.ok(
+      !existsSync(join(repoBClone, 'local-unpushed-only.txt')),
+      'pull_base must not push local commits to remote',
+    );
+
+    // Seed shared file cleanly, then create conflict on both origin/main and wt-custom
+    writeFileSync(join(repoBMain, 'shared-conflict.txt'), 'base content\n');
+    git(repoBMain, ['add', 'shared-conflict.txt']);
+    git(repoBMain, ['commit', '-m', 'add shared-conflict base']);
+    git(repoBMain, ['push', 'origin', 'main']);
+
+    const seedPullRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'pull_base' },
+    });
+    assert.ok(!seedPullRes.isError);
+
+    writeFileSync(join(repoBMain, 'shared-conflict.txt'), 'main side edit\n');
+    git(repoBMain, ['add', 'shared-conflict.txt']);
+    git(repoBMain, ['commit', '-m', 'conflicting main change']);
+    git(repoBMain, ['push', 'origin', 'main']);
+
+    writeFileSync(join(repoBCustomWt, 'shared-conflict.txt'), 'worktree side edit\n');
+    git(repoBCustomWt, ['add', 'shared-conflict.txt']);
+    git(repoBCustomWt, ['commit', '-m', 'conflicting wt change']);
+
+    const conflictPullRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'pull_base' },
+    });
+    assert.equal(conflictPullRes.isError, true, 'pull_base with conflicts must report an error');
+    assert.ok(
+      conflictPullRes.content[0].text.includes('Merge conflicts pulling origin/main'),
+      `Unexpected conflict message: ${conflictPullRes.content[0].text}`,
+    );
+
+    const conflictOv = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'uncommitted' },
+    });
+    const conflictWtB = conflictOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    assert.ok(
+      conflictWtB.files.some((f) => f.path === 'shared-conflict.txt' && f.conflicted === true),
+      'Session overview must surface conflicted file after failed pull_base',
+    );
+
+    const abortMergeRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'merge_abort' },
+    });
+    assert.ok(!abortMergeRes.isError, `merge_abort failed: ${abortMergeRes.content?.[0]?.text}`);
+    const afterAbortOv = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'uncommitted' },
+    });
+    const afterAbortWtB = afterAbortOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    assert.equal(afterAbortWtB.files.length, 0, 'Worktree must be clean after merge_abort');
+    assert.equal(readFileSync(join(repoBCustomWt, 'shared-conflict.txt'), 'utf8'), 'worktree side edit\n');
+    console.log('[ok] Git actions (pull_base one-way + conflict surfacing + merge_abort) verified');
+
     // Ignore / pin / prefs management
     await client.callTool({
       name: 'app_manage_worktree',

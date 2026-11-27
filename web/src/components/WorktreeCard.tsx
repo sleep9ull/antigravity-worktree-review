@@ -154,11 +154,8 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const isPinned = worktree.sources.includes('pinned');
   const isBusy = busyAction !== null && busyAction.startsWith(`${worktree.worktreePath}::`);
 
-  const syncDeltaParts: string[] = [];
-  if (worktree.ahead > 0) syncDeltaParts.push(`↑${worktree.ahead}`);
-  if (worktree.behind > 0) syncDeltaParts.push(`↓${worktree.behind}`);
-  const hasSyncDelta = syncDeltaParts.length > 0;
-  const syncLabel = hasSyncDelta ? `Sync (${syncDeltaParts.join(' ')})` : 'Sync';
+  const behindBaseCount = worktree.behindBase ?? 0;
+  const hasConflictedFiles = worktree.files.some((f) => f.conflicted);
 
   const hasUnstagedOrUntracked =
     diffMode === 'uncommitted' &&
@@ -518,16 +515,12 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             <div className="wt-actions-row">
               <button
                 type="button"
-                className={`btn btn-xs ${hasSyncDelta ? 'btn-primary' : ''}`}
+                className={`btn btn-xs ${behindBaseCount > 0 ? 'btn-primary' : ''}`}
                 disabled={isBusy}
-                title={
-                  worktree.upstream
-                    ? `Fetch, pull --ff-only, and push with ${worktree.upstream}`
-                    : 'Fetch remote updates'
-                }
-                onClick={() => triggerMenuAction('sync')}
+                title={`Pull latest from ${worktree.baseBranch || 'origin/main'} into this worktree (no push)`}
+                onClick={() => triggerMenuAction('pull_base')}
               >
-                {syncLabel}
+                {behindBaseCount > 0 ? `Pull (↓${behindBaseCount})` : 'Pull'}
               </button>
 
               <div className="actions-menu-wrap" ref={actionsMenuRef}>
@@ -626,6 +619,18 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                         onClick={() => triggerMenuAction('merge_base')}
                       >
                         Merge {worktree.baseBranch}
+                      </button>
+                    )}
+
+                    {hasConflictedFiles && (
+                      <button
+                        type="button"
+                        className="actions-menu-item"
+                        role="menuitem"
+                        disabled={isBusy}
+                        onClick={() => triggerMenuAction('merge_abort')}
+                      >
+                        Abort Merge
                       </button>
                     )}
 

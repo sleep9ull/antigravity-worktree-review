@@ -47,6 +47,7 @@ export interface WorktreeStatus {
   upstream: string;
   ahead: number;
   behind: number;
+  behindBase?: number;
   lastCommit: LastCommitInfo | null;
   baseBranch: string | null;
   mergeBase: string | null;
@@ -103,6 +104,8 @@ export type GitActionType =
   | 'sync'
   | 'pull_rebase'
   | 'merge_base'
+  | 'pull_base'
+  | 'merge_abort'
   | 'stash'
   | 'stash_pop';
 

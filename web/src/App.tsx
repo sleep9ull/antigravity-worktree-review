@@ -507,24 +507,28 @@ export const App: React.FC = () => {
         arguments: params,
       });
       const text = res.content?.find((c) => c.type === 'text')?.text || '';
+      const shouldRefreshPr =
+        params.action === 'push' ||
+        params.action === 'fetch' ||
+        params.action === 'sync' ||
+        params.action === 'pull_rebase' ||
+        params.action === 'merge_base' ||
+        params.action === 'pull_base';
       if (res.isError) {
         setBanner({ kind: 'error', text: text || 'Git command failed' });
+        if (selectedSessionId) {
+          await loadSessionOverview(selectedSessionId, prefs.diffMode, false, shouldRefreshPr);
+        }
+        if (selectedFile && selectedFile.worktreePath === params.worktreePath) {
+          await loadFileDiff(selectedFile, prefs.diffMode);
+        }
         return false;
       }
       if (text) {
         setBanner({ kind: 'info', text });
       }
       if (selectedSessionId) {
-        await loadSessionOverview(
-          selectedSessionId,
-          prefs.diffMode,
-          false,
-          params.action === 'push' ||
-            params.action === 'fetch' ||
-            params.action === 'sync' ||
-            params.action === 'pull_rebase' ||
-            params.action === 'merge_base',
-        );
+        await loadSessionOverview(selectedSessionId, prefs.diffMode, false, shouldRefreshPr);
       }
       if (selectedFile && selectedFile.worktreePath === params.worktreePath) {
         if (params.action === 'discard_file' && params.filePath === selectedFile.filePath) {
