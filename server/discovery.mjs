@@ -336,7 +336,113 @@ function parseTranscriptEntries(transcriptPath, forceRescan = false) {
   return records;
 }
 
-async function fetchLsConversations(dataDir, limit = 40) {
+function resolveConfigDir() {
+  if (process.env.ANTIGRAVITY_CONFIG_DIR && process.env.ANTIGRAVITY_CONFIG_DIR.trim()) {
+    return process.env.ANTIGRAVITY_CONFIG_DIR.trim();
+  }
+  return join(homedir(), '.gemini', 'config');
+}
+
+function loadProjectNames() {
+  const map = new Map();
+  const projectsDir = join(resolveConfigDir(), 'projects');
+  if (!existsSync(projectsDir)) return map;
+  try {
+    for (const name of readdirSync(projectsDir)) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const raw = JSON.parse(readFileSync(join(projectsDir, name), 'utf8'));
+        if (typeof raw?.id === 'string' && raw.id && typeof raw?.name === 'string' && raw.name) {
+          map.set(raw.id, raw.name);
+        }
+      } catch {
+        // skip malformed project json
+      }
+    }
+  } catch {
+    // ignore readdir failure
+  }
+  return map;
+}
+
+function readAnnotationMeta(appDataDir, conversationId) {
+  const result = { title: '', archived: false };
+  if (!CONV_ID_RE.test(conversationId)) return result;
+  const pbtxtPath = join(appDataDir, 'annotations', `${conversationId}.pbtxt`);
+  if (!existsSync(pbtxtPath)) return result;
+  try {
+    const raw = readFileSync(pbtxtPath, 'utf8');
+    const titleMatch = /(?:^|\s)title:"((?:[^"\\]|\\.)*)"/.exec(raw);
+    if (titleMatch) {
+      try {
+        result.title = JSON.parse(`"${titleMatch[1]}"`);
+      } catch {
+        result.title = titleMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
+      }
+    }
+    if (/(?:^|\s)archived:\s*true\b/.test(raw)) {
+      result.archived = true;
+    }
+  } catch {
+    // ignore unreadable annotation file
+  }
+  return result;
+}
+
+async function readConversationSummariesDb(appDataDir, limit = 60) {
+  const dbPath = join(appDataDir, 'conversation_summaries.db');
+  if (!existsSync(dbPath)) return { rows: [], childIds: new Set() };
+  let db;
+  try {
+    const { DatabaseSync } = await import('node:sqlite');
+    db = new DatabaseSync(dbPath, { readOnly: true });
+    try {
+      db.exec('PRAGMA busy_timeout = 500;');
+    } catch {
+      // ignore if unsupported in readOnly mode
+    }
+    const rows = db
+      .prepare(
+        `SELECT conversation_id, title, project_id, status, last_modified_time
+         FROM conversation_summaries
+         WHERE parent_conversation_id = ''
+         ORDER BY last_modified_time DESC
+         LIMIT ?`,
+      )
+      .all(Math.max(limit * 3, 120));
+
+    const childRows = db
+      .prepare(
+        `SELECT conversation_id
+         FROM conversation_summaries
+         WHERE parent_conversation_id != ''`,
+      )
+      .all();
+
+    const childIds = new Set(childRows.map((r) => String(r.conversation_id || '')));
+    return { rows, childIds };
+  } catch (err) {
+    console.error('[multi-git] Failed to read conversation_summaries.db:', err?.message || err);
+    return { rows: [], childIds: new Set() };
+  } finally {
+    if (db) {
+      try {
+        db.close();
+      } catch {
+        // ignore close errors
+      }
+    }
+  }
+}
+
+function parseTimestampMs(raw) {
+  if (!raw || typeof raw !== 'string') return 0;
+  const iso = raw.includes('T') ? raw : raw.replace(' ', 'T');
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : 0;
+}
+
+async function fetchLsConversations(dataDir, limit = 60) {
   const lsEnv = readLsEnv(dataDir);
   if (!lsEnv) return [];
 
@@ -366,26 +472,47 @@ async function fetchLsConversations(dataDir, limit = 40) {
   }
 }
 
-export async function listSessions(dataDir, limit = 40) {
+export async function listSessions(dataDir, limit = 60) {
   const state = loadState(dataDir);
   const appDataDir = resolveAppDataDir(dataDir);
   const brainDir = join(appDataDir, 'brain');
-  const [lsConversations, hookFiles] = await Promise.all([
+  const projectNames = loadProjectNames();
+
+  const resolveProjectName = (projectId) => {
+    if (!projectId || projectId === 'outside-of-project') return 'No Project';
+    return projectNames.get(projectId) || 'No Project';
+  };
+
+  const [lsConversations, dbResult, hookFiles] = await Promise.all([
     fetchLsConversations(dataDir, limit),
+    readConversationSummariesDb(appDataDir, limit),
     Promise.resolve(listHookSessionFiles(dataDir)),
   ]);
+
+  const { rows: dbRows, childIds } = dbResult;
+  const annotationCache = new Map();
+  const getAnnotation = (id) => {
+    if (!annotationCache.has(id)) {
+      annotationCache.set(id, readAnnotationMeta(appDataDir, id));
+    }
+    return annotationCache.get(id);
+  };
 
   const byId = new Map();
 
   for (const c of lsConversations) {
     const id = c?.id;
     if (!id || !CONV_ID_RE.test(id)) continue;
-    const title = c?.annotations?.title || c?.state?.summary || id;
+    const ann = getAnnotation(id);
+    const title = ann.title || c?.annotations?.title || c?.state?.summary || id;
+    const projectId = typeof c?.metadata?.projectId === 'string' ? c.metadata.projectId : '';
     const updatedAt = c?.state?.updateTime || c?.metadata?.createTime || '';
     const updatedMs = updatedAt ? Date.parse(updatedAt) || 0 : 0;
     byId.set(id, {
       id,
       title,
+      projectId,
+      projectName: resolveProjectName(projectId),
       runState: c?.state?.runState || '',
       updatedAt: updatedAt || (updatedMs ? new Date(updatedMs).toISOString() : ''),
       updatedMs,
@@ -395,7 +522,57 @@ export async function listSessions(dataDir, limit = 40) {
     });
   }
 
+  for (const row of dbRows) {
+    const id = row?.conversation_id;
+    if (!id || !CONV_ID_RE.test(id)) continue;
+    const ann = getAnnotation(id);
+    const pinnedCount = Array.isArray(state.pinnedWorktrees[id])
+      ? state.pinnedWorktrees[id].length
+      : 0;
+    if (ann.archived && pinnedCount === 0) continue;
+
+    const projectId = typeof row.project_id === 'string' ? row.project_id : '';
+    const dbTitle = typeof row.title === 'string' ? row.title.trim() : '';
+    const title = ann.title || dbTitle;
+    const runState =
+      row.status === 'CASCADE_RUN_STATUS_RUNNING' ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
+    const updatedMs = parseTimestampMs(row.last_modified_time);
+    const updatedAt = updatedMs ? new Date(updatedMs).toISOString() : '';
+
+    const existing = byId.get(id);
+    if (existing) {
+      if (!existing.projectId && projectId) {
+        existing.projectId = projectId;
+        existing.projectName = resolveProjectName(projectId);
+      }
+      if ((!existing.title || existing.title === id) && title) {
+        existing.title = title;
+      }
+      if (!existing.runState) existing.runState = runState;
+      if (updatedMs > existing.updatedMs) {
+        existing.updatedMs = updatedMs;
+        existing.updatedAt = updatedAt;
+      }
+    } else {
+      const transcriptPath = join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl');
+      byId.set(id, {
+        id,
+        title: title || extractTitleFromTranscript(transcriptPath) || `Session ${id.slice(0, 8)}`,
+        projectId,
+        projectName: resolveProjectName(projectId),
+        runState,
+        updatedAt,
+        updatedMs,
+        hasHookEvents: false,
+        hasTranscript: existsSync(transcriptPath),
+        pinnedCount,
+      });
+    }
+  }
+
   for (const hf of hookFiles) {
+    if (childIds.has(hf.id)) continue;
+    const ann = getAnnotation(hf.id);
     const existing = byId.get(hf.id);
     if (existing) {
       existing.hasHookEvents = true;
@@ -404,17 +581,24 @@ export async function listSessions(dataDir, limit = 40) {
         existing.updatedAt = new Date(hf.mtimeMs).toISOString();
       }
     } else {
+      const pinnedCount = Array.isArray(state.pinnedWorktrees[hf.id])
+        ? state.pinnedWorktrees[hf.id].length
+        : 0;
+      if (ann.archived && pinnedCount === 0) continue;
       const transcriptPath = join(brainDir, hf.id, '.system_generated', 'logs', 'transcript.jsonl');
-      const title = extractTitleFromTranscript(transcriptPath) || `Session ${hf.id.slice(0, 8)}`;
+      const title =
+        ann.title || extractTitleFromTranscript(transcriptPath) || `Session ${hf.id.slice(0, 8)}`;
       byId.set(hf.id, {
         id: hf.id,
         title,
+        projectId: '',
+        projectName: 'No Project',
         runState: '',
         updatedAt: new Date(hf.mtimeMs).toISOString(),
         updatedMs: hf.mtimeMs,
         hasHookEvents: true,
         hasTranscript: existsSync(transcriptPath),
-        pinnedCount: Array.isArray(state.pinnedWorktrees[hf.id]) ? state.pinnedWorktrees[hf.id].length : 0,
+        pinnedCount,
       });
     }
   }
@@ -424,7 +608,7 @@ export async function listSessions(dataDir, limit = 40) {
       for (const entry of readdirSync(brainDir, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue;
         const id = entry.name;
-        if (!CONV_ID_RE.test(id)) continue;
+        if (!CONV_ID_RE.test(id) || childIds.has(id)) continue;
         const transcriptPath = join(brainDir, id, '.system_generated', 'logs', 'transcript.jsonl');
         if (!existsSync(transcriptPath)) continue;
         let st;
@@ -433,27 +617,36 @@ export async function listSessions(dataDir, limit = 40) {
         } catch {
           continue;
         }
+        const ann = getAnnotation(id);
         const existing = byId.get(id);
         if (existing) {
           existing.hasTranscript = true;
           if (!existing.title || existing.title === id) {
-            existing.title = extractTitleFromTranscript(transcriptPath) || existing.title;
+            existing.title =
+              ann.title || extractTitleFromTranscript(transcriptPath) || existing.title;
           }
           if (st.mtimeMs > existing.updatedMs) {
             existing.updatedMs = st.mtimeMs;
             existing.updatedAt = new Date(st.mtimeMs).toISOString();
           }
         } else {
-          const title = extractTitleFromTranscript(transcriptPath) || `Session ${id.slice(0, 8)}`;
+          const pinnedCount = Array.isArray(state.pinnedWorktrees[id])
+            ? state.pinnedWorktrees[id].length
+            : 0;
+          if (ann.archived && pinnedCount === 0) continue;
+          const title =
+            ann.title || extractTitleFromTranscript(transcriptPath) || `Session ${id.slice(0, 8)}`;
           byId.set(id, {
             id,
             title,
+            projectId: '',
+            projectName: 'No Project',
             runState: '',
             updatedAt: new Date(st.mtimeMs).toISOString(),
             updatedMs: st.mtimeMs,
             hasHookEvents: false,
             hasTranscript: true,
-            pinnedCount: Array.isArray(state.pinnedWorktrees[id]) ? state.pinnedWorktrees[id].length : 0,
+            pinnedCount,
           });
         }
       }
@@ -466,9 +659,12 @@ export async function listSessions(dataDir, limit = 40) {
   for (const [id, paths] of Object.entries(state.pinnedWorktrees)) {
     if (!CONV_ID_RE.test(id) || !Array.isArray(paths) || paths.length === 0) continue;
     if (!byId.has(id)) {
+      const ann = getAnnotation(id);
       byId.set(id, {
         id,
-        title: `Session ${id.slice(0, 8)}`,
+        title: ann.title || `Session ${id.slice(0, 8)}`,
+        projectId: '',
+        projectName: 'No Project',
         runState: '',
         updatedAt: '',
         updatedMs: 0,

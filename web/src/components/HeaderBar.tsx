@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import type { SessionItem, SessionOverview } from '../types';
 
 interface HeaderBarProps {
@@ -50,6 +50,41 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     }
   };
 
+  const groupedSessions = useMemo(() => {
+    const map = new Map<
+      string,
+      { name: string; sessions: SessionItem[]; firstIdx: number; hasRunning: boolean }
+    >();
+
+    sessions.forEach((s, idx) => {
+      const name = s.projectName || 'No Project';
+      let group = map.get(name);
+      if (!group) {
+        group = { name, sessions: [], firstIdx: idx, hasRunning: false };
+        map.set(name, group);
+      }
+      group.sessions.push(s);
+      if (s.runState === 'RUN_STATE_RUNNING') {
+        group.hasRunning = true;
+      }
+    });
+
+    const groups = Array.from(map.values());
+    groups.sort((a, b) => {
+      if (a.hasRunning !== b.hasRunning) return a.hasRunning ? -1 : 1;
+      const aNoProj = a.name === 'No Project';
+      const bNoProj = b.name === 'No Project';
+      if (aNoProj !== bNoProj) return aNoProj ? 1 : -1;
+      return a.firstIdx - b.firstIdx;
+    });
+    return groups;
+  }, [sessions]);
+
+  const activeSession = useMemo(
+    () => sessions.find((s) => s.id === selectedSessionId) ?? null,
+    [sessions, selectedSessionId],
+  );
+
   const totals = overview?.totals ?? {
     repos: 0,
     linkedWorktrees: 0,
@@ -69,17 +104,19 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             title="Select Antigravity session"
           >
             {sessions.length === 0 && <option value="">No sessions found</option>}
-            {sessions.map((s) => {
-              const runningMark = s.runState === 'RUN_STATE_RUNNING' ? '● ' : '';
-              const hookMark = s.hasHookEvents ? ' [tracked]' : '';
-              return (
-                <option key={s.id} value={s.id}>
-                  {runningMark}
-                  {s.title}
-                  {hookMark}
-                </option>
-              );
-            })}
+            {groupedSessions.map((group) => (
+              <optgroup key={group.name} label={`${group.name} (${group.sessions.length})`}>
+                {group.sessions.map((s) => {
+                  const runningMark = s.runState === 'RUN_STATE_RUNNING' ? '● ' : '';
+                  return (
+                    <option key={s.id} value={s.id}>
+                      {runningMark}
+                      {s.title}
+                    </option>
+                  );
+                })}
+              </optgroup>
+            ))}
           </select>
           <button
             type="button"
@@ -141,7 +178,13 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           <span className="stat-del">-{totals.deleted}</span>
         </div>
         <div className="muted" style={{ fontSize: '11px' }}>
-          {prLoading ? 'Checking PRs…' : selectedSessionId ? `Session ${selectedSessionId.slice(0, 8)}` : ''}
+          {prLoading
+            ? 'Checking PRs…'
+            : activeSession
+              ? `${activeSession.projectName} · ${activeSession.id.slice(0, 8)}`
+              : selectedSessionId
+                ? `Session ${selectedSessionId.slice(0, 8)}`
+                : ''}
         </div>
       </div>
 

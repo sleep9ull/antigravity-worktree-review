@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
@@ -31,6 +32,7 @@ async function run() {
   const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'multi-git-test-')));
   const dataDir = join(tmpRoot, 'plugin-data');
   const appDataDir = join(tmpRoot, 'app-data');
+  const configDir = join(tmpRoot, 'config');
   const repoA = join(tmpRoot, 'repos', 'repo-a');
   const repoBMain = join(tmpRoot, 'repos', 'repo-b');
   const repoBCustomWt = join(tmpRoot, 'custom-wt-zone', 'wt-feature-b');
@@ -175,6 +177,30 @@ async function run() {
     ];
     writeFileSync(join(logsDir, 'transcript.jsonl'), transcriptLines.join('\n') + '\n', 'utf8');
 
+    // Seed project metadata & conversation_summaries.db to verify real session name + project grouping
+    const demoProjId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    mkdirSync(join(configDir, 'projects'), { recursive: true });
+    writeFileSync(
+      join(configDir, 'projects', `${demoProjId}.json`),
+      JSON.stringify({ id: demoProjId, name: 'DemoProject' }),
+    );
+    const db = new DatabaseSync(join(appDataDir, 'conversation_summaries.db'));
+    db.exec(`
+      CREATE TABLE conversation_summaries (
+        conversation_id TEXT PRIMARY KEY,
+        title TEXT NOT NULL DEFAULT "",
+        project_id TEXT NOT NULL DEFAULT "",
+        parent_conversation_id TEXT NOT NULL DEFAULT "",
+        status TEXT NOT NULL DEFAULT "",
+        last_modified_time DATETIME NOT NULL
+      );
+    `);
+    db.prepare(
+      `INSERT INTO conversation_summaries (conversation_id, title, project_id, parent_conversation_id, status, last_modified_time)
+       VALUES (?, ?, ?, '', 'CASCADE_RUN_STATUS_IDLE', ?)`,
+    ).run(convId, 'Polish Onboarding Flow', demoProjId, '2026-11-28 00:00:00+00:00');
+    db.close();
+
     // 5. Connect real MCP Client over stdio to server/index.mjs
     const transport = new StdioClientTransport({
       command: 'node',
@@ -183,6 +209,7 @@ async function run() {
         ...process.env,
         PLUGIN_DATA: dataDir,
         ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+        ANTIGRAVITY_CONFIG_DIR: configDir,
         ANTIGRAVITY_LS_ADDRESS: '',
         ANTIGRAVITY_CSRF_TOKEN: '',
       },
@@ -212,6 +239,13 @@ async function run() {
     const emptyLaunch = await client.callTool({ name: 'open_multi_git', arguments: {} });
     assert.ok(!emptyLaunch.isError, 'open_multi_git({}) must succeed');
     assert.ok(emptyLaunch.structuredContent?.overview?.worktrees?.length >= 2, 'Expected >=2 worktrees on auto-selected session');
+
+    // Session list returns authoritative title + projectName
+    const sessionsRes = await client.callTool({ name: 'app_list_sessions', arguments: { limit: 20 } });
+    const testSession = sessionsRes.structuredContent?.sessions?.find((s) => s.id === convId);
+    assert.equal(testSession?.title, 'Polish Onboarding Flow');
+    assert.equal(testSession?.projectName, 'DemoProject');
+    console.log('[ok] Session name and project grouping verified');
 
     // Explicit session inspection (uncommitted)
     const ovRes = await client.callTool({

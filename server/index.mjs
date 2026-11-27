@@ -215,7 +215,7 @@ server.registerTool(
     },
   },
   async (args = {}) => {
-    const sessions = await listSessions(dataDir, 35);
+    const sessions = await listSessions(dataDir, 60);
     const requestedId =
       typeof args?.conversation_id === 'string' && CONV_ID_RE.test(args.conversation_id.trim())
         ? args.conversation_id.trim()
@@ -333,7 +333,7 @@ server.registerTool(
     _meta: APP_ONLY,
   },
   async ({ limit } = {}) => {
-    const sessions = await listSessions(dataDir, limit ?? 40);
+    const sessions = await listSessions(dataDir, limit ?? 60);
     const state = loadState(dataDir);
     return okResult(`Loaded ${sessions.length} session(s).`, {
       sessions,

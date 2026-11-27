@@ -1,6 +1,8 @@
 export interface SessionItem {
   id: string;
   title: string;
+  projectId: string;
+  projectName: string;
   runState: string;
   updatedAt: string;
   hasHookEvents: boolean;

@@ -181,7 +181,7 @@ export const App: React.FC = () => {
       const app = getMcpApp();
       const res = await app.callServerTool({
         name: 'app_list_sessions',
-        arguments: { limit: 40 },
+        arguments: { limit: 60 },
       });
       const sc = res.structuredContent as
         | { sessions?: SessionItem[]; prefs?: UiPrefs }
@@ -380,7 +380,7 @@ export const App: React.FC = () => {
     try {
       const res = await app.callServerTool({
         name: 'app_list_sessions',
-        arguments: { limit: 40 },
+        arguments: { limit: 60 },
       });
       const sc = res.structuredContent as { sessions?: SessionItem[] } | undefined;
       let target = selectedSessionId;
