@@ -366,13 +366,13 @@ function loadProjectNames() {
 }
 
 function readAnnotationMeta(appDataDir, conversationId) {
-  const result = { title: '', archived: false };
+  const result = { title: '', archived: false, lastViewedMs: 0, sideQuestionIds: [] };
   if (!CONV_ID_RE.test(conversationId)) return result;
   const pbtxtPath = join(appDataDir, 'annotations', `${conversationId}.pbtxt`);
   if (!existsSync(pbtxtPath)) return result;
   try {
     const raw = readFileSync(pbtxtPath, 'utf8');
-    const titleMatch = /(?:^|\s)title:"((?:[^"\\]|\\.)*)"/.exec(raw);
+    const titleMatch = /(?:^|\s)title:\s*"((?:[^"\\]|\\.)*)"/.exec(raw);
     if (titleMatch) {
       try {
         result.title = JSON.parse(`"${titleMatch[1]}"`);
@@ -383,15 +383,68 @@ function readAnnotationMeta(appDataDir, conversationId) {
     if (/(?:^|\s)archived:\s*true\b/.test(raw)) {
       result.archived = true;
     }
+    const viewMatch = /last_user_view_time:\s*\{[^}]*?seconds:\s*(\d+)(?:[^}]*?nanos:\s*(\d+))?/.exec(
+      raw,
+    );
+    if (viewMatch) {
+      const sec = Number(viewMatch[1]) || 0;
+      const ns = Number(viewMatch[2]) || 0;
+      result.lastViewedMs = sec * 1000 + Math.floor(ns / 1e6);
+    }
+    for (const m of raw.matchAll(/side_question_cascade_ids:\s*"([^"]+)"/g)) {
+      if (m[1]) result.sideQuestionIds.push(m[1]);
+    }
   } catch {
     // ignore unreadable annotation file
   }
   return result;
 }
 
-async function readConversationSummariesDb(appDataDir, limit = 60) {
+function scanRecentAnnotations(appDataDir, maxFiles = 80) {
+  const annotationCache = new Map();
+  const sideQuestionIds = new Set();
+  const viewedCandidates = [];
+  const annDir = join(appDataDir, 'annotations');
+  if (!existsSync(annDir)) {
+    return { annotationCache, sideQuestionIds, viewedCandidates };
+  }
+
+  try {
+    const files = [];
+    for (const name of readdirSync(annDir)) {
+      if (!name.endsWith('.pbtxt')) continue;
+      const id = name.slice(0, -'.pbtxt'.length);
+      if (!CONV_ID_RE.test(id)) continue;
+      try {
+        const st = statSync(join(annDir, name));
+        files.push({ id, mtimeMs: st.mtimeMs });
+      } catch {
+        // ignore stat errors
+      }
+    }
+    files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+
+    for (const f of files.slice(0, maxFiles)) {
+      const meta = readAnnotationMeta(appDataDir, f.id);
+      annotationCache.set(f.id, meta);
+      for (const sqId of meta.sideQuestionIds) {
+        sideQuestionIds.add(sqId);
+      }
+      if (!meta.archived && meta.lastViewedMs > 0) {
+        viewedCandidates.push({ id: f.id, lastViewedMs: meta.lastViewedMs, meta });
+      }
+    }
+    viewedCandidates.sort((a, b) => b.lastViewedMs - a.lastViewedMs);
+  } catch {
+    // ignore readdir failure
+  }
+
+  return { annotationCache, sideQuestionIds, viewedCandidates };
+}
+
+async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []) {
   const dbPath = join(appDataDir, 'conversation_summaries.db');
-  if (!existsSync(dbPath)) return { rows: [], childIds: new Set() };
+  if (!existsSync(dbPath)) return { rows: [], childIds: new Set(), extraRows: new Map() };
   let db;
   try {
     const { DatabaseSync } = await import('node:sqlite');
@@ -419,11 +472,23 @@ async function readConversationSummariesDb(appDataDir, limit = 60) {
       )
       .all();
 
+    const extraRows = new Map();
+    const stmtById = db.prepare(
+      `SELECT conversation_id, title, project_id, parent_conversation_id, status, last_modified_time
+       FROM conversation_summaries
+       WHERE conversation_id = ?`,
+    );
+    for (const id of extraIds) {
+      if (!id || !CONV_ID_RE.test(id)) continue;
+      const row = stmtById.get(id);
+      if (row) extraRows.set(id, row);
+    }
+
     const childIds = new Set(childRows.map((r) => String(r.conversation_id || '')));
-    return { rows, childIds };
+    return { rows, childIds, extraRows };
   } catch (err) {
     console.error('[multi-git] Failed to read conversation_summaries.db:', err?.message || err);
-    return { rows: [], childIds: new Set() };
+    return { rows: [], childIds: new Set(), extraRows: new Map() };
   } finally {
     if (db) {
       try {
@@ -483,17 +548,23 @@ export async function listSessions(dataDir, limit = 60) {
     return projectNames.get(projectId) || 'No Project';
   };
 
+  const { annotationCache, sideQuestionIds, viewedCandidates } = scanRecentAnnotations(appDataDir);
+  const topViewedIds = viewedCandidates.slice(0, 10).map((v) => v.id);
+
   const [lsConversations, dbResult, hookFiles] = await Promise.all([
     fetchLsConversations(dataDir, limit),
-    readConversationSummariesDb(appDataDir, limit),
+    readConversationSummariesDb(appDataDir, limit, topViewedIds),
     Promise.resolve(listHookSessionFiles(dataDir)),
   ]);
 
-  const { rows: dbRows, childIds } = dbResult;
-  const annotationCache = new Map();
+  const { rows: dbRows, childIds, extraRows } = dbResult;
   const getAnnotation = (id) => {
     if (!annotationCache.has(id)) {
-      annotationCache.set(id, readAnnotationMeta(appDataDir, id));
+      const meta = readAnnotationMeta(appDataDir, id);
+      annotationCache.set(id, meta);
+      for (const sqId of meta.sideQuestionIds) {
+        sideQuestionIds.add(sqId);
+      }
     }
     return annotationCache.get(id);
   };
@@ -516,13 +587,23 @@ export async function listSessions(dataDir, limit = 60) {
       runState: c?.state?.runState || '',
       updatedAt: updatedAt || (updatedMs ? new Date(updatedMs).toISOString() : ''),
       updatedMs,
+      lastViewedMs: ann.lastViewedMs || 0,
+      lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
       hasHookEvents: false,
       hasTranscript: false,
       pinnedCount: Array.isArray(state.pinnedWorktrees[id]) ? state.pinnedWorktrees[id].length : 0,
     });
   }
 
-  for (const row of dbRows) {
+  const combinedDbRows = [...dbRows];
+  const seenDbIds = new Set(dbRows.map((r) => r.conversation_id));
+  for (const [id, row] of extraRows.entries()) {
+    if (!seenDbIds.has(id) && !row.parent_conversation_id) {
+      combinedDbRows.push(row);
+    }
+  }
+
+  for (const row of combinedDbRows) {
     const id = row?.conversation_id;
     if (!id || !CONV_ID_RE.test(id)) continue;
     const ann = getAnnotation(id);
@@ -563,6 +644,8 @@ export async function listSessions(dataDir, limit = 60) {
         runState,
         updatedAt,
         updatedMs,
+        lastViewedMs: ann.lastViewedMs || 0,
+        lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
         hasHookEvents: false,
         hasTranscript: existsSync(transcriptPath),
         pinnedCount,
@@ -596,6 +679,8 @@ export async function listSessions(dataDir, limit = 60) {
         runState: '',
         updatedAt: new Date(hf.mtimeMs).toISOString(),
         updatedMs: hf.mtimeMs,
+        lastViewedMs: ann.lastViewedMs || 0,
+        lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
         hasHookEvents: true,
         hasTranscript: existsSync(transcriptPath),
         pinnedCount,
@@ -644,6 +729,8 @@ export async function listSessions(dataDir, limit = 60) {
             runState: '',
             updatedAt: new Date(st.mtimeMs).toISOString(),
             updatedMs: st.mtimeMs,
+            lastViewedMs: ann.lastViewedMs || 0,
+            lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
             hasHookEvents: false,
             hasTranscript: true,
             pinnedCount,
@@ -668,6 +755,8 @@ export async function listSessions(dataDir, limit = 60) {
         runState: '',
         updatedAt: '',
         updatedMs: 0,
+        lastViewedMs: ann.lastViewedMs || 0,
+        lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
         hasHookEvents: false,
         hasTranscript: false,
         pinnedCount: paths.length,
@@ -675,7 +764,10 @@ export async function listSessions(dataDir, limit = 60) {
     }
   }
 
-  const sessions = Array.from(byId.values());
+  // Exclude /btw side-questions unless explicitly pinned
+  const sessions = Array.from(byId.values()).filter(
+    (s) => !sideQuestionIds.has(s.id) || s.pinnedCount > 0,
+  );
   sessions.sort((a, b) => {
     const aRunning = a.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
     const bRunning = b.runState === 'RUN_STATE_RUNNING' ? 1 : 0;
@@ -683,7 +775,20 @@ export async function listSessions(dataDir, limit = 60) {
     return b.updatedMs - a.updatedMs;
   });
 
-  return sessions.slice(0, limit).map(({ updatedMs, ...rest }) => rest);
+  const sliced = sessions.slice(0, limit);
+  // Guarantee the most recently viewed session is always included in the slice
+  let mostViewed = null;
+  for (const s of sessions) {
+    if ((s.lastViewedMs || 0) > 0 && (!mostViewed || s.lastViewedMs > mostViewed.lastViewedMs)) {
+      mostViewed = s;
+    }
+  }
+  if (mostViewed && !sliced.some((s) => s.id === mostViewed.id)) {
+    sliced.pop();
+    sliced.unshift(mostViewed);
+  }
+
+  return sliced.map(({ updatedMs, ...rest }) => rest);
 }
 
 export async function discoverWorktreesForSession(dataDir, conversationId, forceRescan = false) {

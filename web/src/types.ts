@@ -5,6 +5,8 @@ export interface SessionItem {
   projectName: string;
   runState: string;
   updatedAt: string;
+  lastViewedMs?: number;
+  lastViewedAt?: string;
   hasHookEvents: boolean;
   hasTranscript: boolean;
   pinnedCount: number;

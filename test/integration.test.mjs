@@ -177,8 +177,13 @@ async function run() {
     ];
     writeFileSync(join(logsDir, 'transcript.jsonl'), transcriptLines.join('\n') + '\n', 'utf8');
 
-    // Seed project metadata & conversation_summaries.db to verify real session name + project grouping
+    // Seed project metadata, conversation_summaries.db, and annotations (*.pbtxt) to verify:
+    // 1) real session name + project grouping
+    // 2) most recently viewed session wins over another running session
+    // 3) /btw side-question IDs are excluded
     const demoProjId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
+    const convOtherRunning = '99999999-8888-7777-6666-555555555555';
+    const sideQuestionId = '77777777-6666-5555-4444-333333333333';
     mkdirSync(join(configDir, 'projects'), { recursive: true });
     writeFileSync(
       join(configDir, 'projects', `${demoProjId}.json`),
@@ -195,11 +200,25 @@ async function run() {
         last_modified_time DATETIME NOT NULL
       );
     `);
-    db.prepare(
+    const insertRow = db.prepare(
       `INSERT INTO conversation_summaries (conversation_id, title, project_id, parent_conversation_id, status, last_modified_time)
-       VALUES (?, ?, ?, '', 'CASCADE_RUN_STATUS_IDLE', ?)`,
-    ).run(convId, 'Polish Onboarding Flow', demoProjId, '2026-11-28 00:00:00+00:00');
+       VALUES (?, ?, ?, '', ?, ?)`,
+    );
+    insertRow.run(convId, 'Polish Onboarding Flow', demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 00:00:00+00:00');
+    insertRow.run(convOtherRunning, 'Background Running Session', demoProjId, 'CASCADE_RUN_STATUS_RUNNING', '2026-11-28 02:00:00+00:00');
+    insertRow.run(sideQuestionId, 'Side Question Tab', demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 01:00:00+00:00');
     db.close();
+
+    const annDir = join(appDataDir, 'annotations');
+    mkdirSync(annDir, { recursive: true });
+    writeFileSync(
+      join(annDir, `${convId}.pbtxt`),
+      `title:"Polish Onboarding Flow"  last_user_view_time:{seconds:1795823000  nanos:500000000}  side_question_cascade_ids:"${sideQuestionId}"  plan_execute:true`,
+    );
+    writeFileSync(
+      join(annDir, `${convOtherRunning}.pbtxt`),
+      `title:"Background Running Session"  last_user_view_time:{seconds:1795821000  nanos:0}  plan_execute:true`,
+    );
 
     // 5. Connect real MCP Client over stdio to server/index.mjs
     const transport = new StdioClientTransport({
@@ -235,17 +254,24 @@ async function run() {
     assert.ok(resRead.contents[0].text.includes('<!doctype html>') || resRead.contents[0].text.includes('<html'));
     console.log('[ok] MCP resources/read ui://multi-git/app.html verified');
 
-    // Manual launch with empty {}
+    // Manual launch with empty {} must select most recently viewed session (convId), not convOtherRunning
     const emptyLaunch = await client.callTool({ name: 'open_multi_git', arguments: {} });
     assert.ok(!emptyLaunch.isError, 'open_multi_git({}) must succeed');
+    assert.equal(
+      emptyLaunch.structuredContent?.overview?.conversationId,
+      convId,
+      'open_multi_git({}) must auto-select the most recently viewed session',
+    );
     assert.ok(emptyLaunch.structuredContent?.overview?.worktrees?.length >= 2, 'Expected >=2 worktrees on auto-selected session');
 
-    // Session list returns authoritative title + projectName
+    // Session list returns authoritative title + projectName and excludes /btw side-questions
     const sessionsRes = await client.callTool({ name: 'app_list_sessions', arguments: { limit: 20 } });
     const testSession = sessionsRes.structuredContent?.sessions?.find((s) => s.id === convId);
+    const sideQuestionSession = sessionsRes.structuredContent?.sessions?.find((s) => s.id === sideQuestionId);
     assert.equal(testSession?.title, 'Polish Onboarding Flow');
     assert.equal(testSession?.projectName, 'DemoProject');
-    console.log('[ok] Session name and project grouping verified');
+    assert.equal(sideQuestionSession, undefined, 'Side question IDs must be filtered from session list');
+    console.log('[ok] Session name, project grouping, side-question filtering, and active-view selection verified');
 
     // Explicit session inspection (uncommitted)
     const ovRes = await client.callTool({

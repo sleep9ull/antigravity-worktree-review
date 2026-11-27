@@ -105,6 +105,21 @@ async function buildSessionOverview(dataDir, conversationId, diffMode, forceResc
 
 function resolveDefaultSessionId(sessions) {
   if (!Array.isArray(sessions) || sessions.length === 0) return '';
+  let bestViewed = null;
+  for (const s of sessions) {
+    if ((s.lastViewedMs || 0) > 0) {
+      if (
+        !bestViewed ||
+        s.lastViewedMs > bestViewed.lastViewedMs ||
+        (s.lastViewedMs === bestViewed.lastViewedMs &&
+          s.runState === 'RUN_STATE_RUNNING' &&
+          bestViewed.runState !== 'RUN_STATE_RUNNING')
+      ) {
+        bestViewed = s;
+      }
+    }
+  }
+  if (bestViewed) return bestViewed.id;
   const running = sessions.find((s) => s.runState === 'RUN_STATE_RUNNING');
   if (running) return running.id;
   const withHooks = sessions.find((s) => s.hasHookEvents || s.pinnedCount > 0);

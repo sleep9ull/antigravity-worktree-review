@@ -35,6 +35,32 @@ function applyThemeContext(ctx: Partial<McpUiHostContext> | undefined) {
   }
 }
 
+function pickDefaultSessionId(sessions: SessionItem[]): string {
+  if (sessions.length === 0) return '';
+  let bestViewed: SessionItem | null = null;
+  for (const s of sessions) {
+    const viewedMs = s.lastViewedMs ?? 0;
+    if (viewedMs > 0) {
+      if (
+        !bestViewed ||
+        viewedMs > (bestViewed.lastViewedMs ?? 0) ||
+        (viewedMs === (bestViewed.lastViewedMs ?? 0) &&
+          s.runState === 'RUN_STATE_RUNNING' &&
+          bestViewed.runState !== 'RUN_STATE_RUNNING')
+      ) {
+        bestViewed = s;
+      }
+    }
+  }
+  if (bestViewed) return bestViewed.id;
+  return (
+    sessions.find((s) => s.runState === 'RUN_STATE_RUNNING')?.id ??
+    sessions.find((s) => s.hasHookEvents || s.pinnedCount > 0)?.id ??
+    sessions[0]?.id ??
+    ''
+  );
+}
+
 let sharedApp: McpApp | null = null;
 let connectPromise: Promise<void> | null = null;
 
@@ -189,11 +215,7 @@ export const App: React.FC = () => {
       if (sc?.prefs) setPrefs(sc.prefs);
       if (Array.isArray(sc?.sessions)) {
         setSessions(sc.sessions);
-        const firstId =
-          sc.sessions.find((s) => s.runState === 'RUN_STATE_RUNNING')?.id ??
-          sc.sessions.find((s) => s.hasHookEvents || s.pinnedCount > 0)?.id ??
-          sc.sessions[0]?.id ??
-          '';
+        const firstId = pickDefaultSessionId(sc.sessions);
         const target =
           sc.prefs?.followLatest === false && selectedSessionRef.current
             ? selectedSessionRef.current
@@ -387,8 +409,7 @@ export const App: React.FC = () => {
       if (Array.isArray(sc?.sessions)) {
         setSessions(sc.sessions);
         if (!target && sc.sessions.length > 0) {
-          const fallbackId =
-            sc.sessions.find((s) => s.runState === 'RUN_STATE_RUNNING')?.id ?? sc.sessions[0].id;
+          const fallbackId = pickDefaultSessionId(sc.sessions);
           target = fallbackId;
           setSelectedSessionId(fallbackId);
         }
