@@ -90,25 +90,26 @@ async function hasHeadCommit(worktreePath) {
   return res.ok;
 }
 
+async function detectBaseBranchName(worktreePath) {
+  const originHead = await runGit(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], worktreePath);
+  if (originHead.ok && originHead.stdout.trim()) {
+    return originHead.stdout.trim().replace(/^refs\/remotes\//, '');
+  }
+  const candidates = ['origin/main', 'origin/master', 'main', 'master', 'origin/develop', 'develop'];
+  for (const ref of candidates) {
+    const check = await runGit(['rev-parse', '--verify', '--quiet', ref], worktreePath);
+    if (check.ok) {
+      return ref;
+    }
+  }
+  return null;
+}
+
 export async function resolveBaseBranch(worktreePath) {
   const hasHead = await hasHeadCommit(worktreePath);
   if (!hasHead) return { baseBranch: null, mergeBase: null };
 
-  let baseBranch = null;
-  const originHead = await runGit(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], worktreePath);
-  if (originHead.ok && originHead.stdout.trim()) {
-    baseBranch = originHead.stdout.trim().replace(/^refs\/remotes\//, '');
-  } else {
-    const candidates = ['origin/main', 'origin/master', 'main', 'master', 'origin/develop', 'develop'];
-    for (const ref of candidates) {
-      const check = await runGit(['rev-parse', '--verify', '--quiet', ref], worktreePath);
-      if (check.ok) {
-        baseBranch = ref;
-        break;
-      }
-    }
-  }
-
+  const baseBranch = await detectBaseBranchName(worktreePath);
   if (!baseBranch) return { baseBranch: null, mergeBase: null };
 
   const mb = await runGit(['merge-base', 'HEAD', baseBranch], worktreePath);
@@ -287,11 +288,12 @@ export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', 
     };
   }
 
-  const [statusRes, unstagedStatRes, stagedStatRes, logRes] = await Promise.all([
+  const [statusRes, unstagedStatRes, stagedStatRes, logRes, detectedBase] = await Promise.all([
     runGit(['status', '--porcelain=v2', '--branch', '-uall', '-z'], info.worktreePath),
     runGit(['diff', '--numstat', '-z'], info.worktreePath),
     runGit(['diff', '--cached', '--numstat', '-z'], info.worktreePath),
     runGit(['log', '-1', '--format=%h%x1f%s%x1f%cr'], info.worktreePath),
+    detectBaseBranchName(info.worktreePath),
   ]);
 
   const { branchInfo, entries } = statusRes.ok
@@ -310,15 +312,18 @@ export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', 
   }
 
   const touchedSet = new Set(meta.touchedFiles || []);
-  let baseBranch = null;
+  let baseBranch = branchInfo.oid ? detectedBase : null;
   let mergeBase = null;
   let branchFallback = false;
   let files = [];
 
   if (diffMode === 'branch') {
-    const baseInfo = await resolveBaseBranch(info.worktreePath);
-    baseBranch = baseInfo.baseBranch;
-    mergeBase = baseInfo.mergeBase;
+    if (branchInfo.oid && baseBranch) {
+      const mbRes = await runGit(['merge-base', 'HEAD', baseBranch], info.worktreePath);
+      if (mbRes.ok && mbRes.stdout.trim()) {
+        mergeBase = mbRes.stdout.trim();
+      }
+    }
 
     if (mergeBase) {
       const [nsRes, numRes] = await Promise.all([
@@ -659,6 +664,100 @@ export async function runGitAction({
       const res = await runGit(['fetch', '--prune'], root);
       if (!res.ok) throw new Error(res.stderr || 'git fetch failed');
       return { ok: true, message: res.stderr.trim() || 'Fetched remote updates' };
+    }
+    case 'sync': {
+      const fetchRes = await runGit(['fetch', '--prune'], root);
+      if (!fetchRes.ok) throw new Error(fetchRes.stderr || 'git fetch --prune failed');
+
+      const up = await runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], root);
+      if (!up.ok || !up.stdout.trim()) {
+        return { ok: true, message: 'Fetched remotes (no upstream branch configured)' };
+      }
+      const upstream = up.stdout.trim();
+
+      const countsRes = await runGit(['rev-list', '--left-right', '--count', 'HEAD...@{u}'], root);
+      if (!countsRes.ok) {
+        throw new Error(countsRes.stderr || 'Failed to compare HEAD with upstream');
+      }
+      const [aheadStr, behindStr] = countsRes.stdout.trim().split(/\s+/);
+      const ahead = Number(aheadStr) || 0;
+      const behind = Number(behindStr) || 0;
+
+      if (behind > 0) {
+        const pullRes = await runGit(['pull', '--ff-only'], root);
+        if (!pullRes.ok) {
+          throw new Error(
+            pullRes.stderr || pullRes.stdout || 'Fast-forward pull failed; try Pull (Rebase) or Merge',
+          );
+        }
+      }
+      if (ahead > 0) {
+        const pushRes = await runGit(['push'], root);
+        if (!pushRes.ok) throw new Error(pushRes.stderr || pushRes.stdout || 'git push failed');
+      }
+
+      if (behind > 0 && ahead > 0) {
+        return { ok: true, message: `Synced with ${upstream} (pulled ${behind}, pushed ${ahead})` };
+      }
+      if (behind > 0) {
+        return {
+          ok: true,
+          message: `Pulled ${behind} commit${behind === 1 ? '' : 's'} from ${upstream}`,
+        };
+      }
+      if (ahead > 0) {
+        return {
+          ok: true,
+          message: `Pushed ${ahead} commit${ahead === 1 ? '' : 's'} to ${upstream}`,
+        };
+      }
+      return { ok: true, message: `Already up to date with ${upstream}` };
+    }
+    case 'pull_rebase': {
+      const up = await runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], root);
+      if (!up.ok || !up.stdout.trim()) {
+        throw new Error('No upstream branch configured to pull from');
+      }
+      const res = await runGit(['pull', '--rebase'], root);
+      if (!res.ok) throw new Error(res.stderr || res.stdout || 'git pull --rebase failed');
+      return {
+        ok: true,
+        message: res.stdout.trim() || res.stderr.trim() || 'Pulled and rebased onto upstream',
+      };
+    }
+    case 'merge_base': {
+      const br = await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], root);
+      const currentBranch = br.ok ? br.stdout.trim() : '';
+      if (!currentBranch || currentBranch === 'HEAD') {
+        throw new Error('Cannot merge into detached HEAD');
+      }
+      const baseBranch = await detectBaseBranchName(root);
+      if (!baseBranch) {
+        throw new Error('No base branch found (main, master, or develop)');
+      }
+      if (baseBranch === currentBranch) {
+        throw new Error(`Already on ${baseBranch}`);
+      }
+      if (baseBranch.startsWith('origin/')) {
+        const fetchRes = await runGit(['fetch', '--prune', 'origin'], root);
+        if (!fetchRes.ok) throw new Error(fetchRes.stderr || 'git fetch --prune origin failed');
+      }
+      const res = await runGit(['merge', '--no-edit', baseBranch], root);
+      if (!res.ok) throw new Error(res.stderr || res.stdout || `git merge ${baseBranch} failed`);
+      return {
+        ok: true,
+        message: res.stdout.trim() || `Merged ${baseBranch} into ${currentBranch}`,
+      };
+    }
+    case 'stash': {
+      const res = await runGit(['stash', 'push', '-u', '-m', 'multi-git stash'], root);
+      if (!res.ok) throw new Error(res.stderr || res.stdout || 'git stash push failed');
+      return { ok: true, message: res.stdout.trim() || 'Stashed working tree changes' };
+    }
+    case 'stash_pop': {
+      const res = await runGit(['stash', 'pop'], root);
+      if (!res.ok) throw new Error(res.stderr || res.stdout || 'git stash pop failed');
+      return { ok: true, message: res.stdout.trim() || 'Applied and dropped latest stash' };
     }
     default:
       throw new Error(`Unknown git action: ${action}`);

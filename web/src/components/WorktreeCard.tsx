@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import type { FileEntry, PrLookupResult, WorktreeStatus } from '../types';
+import React, { useEffect, useRef, useState } from 'react';
+import type { FileEntry, GitActionType, PrLookupResult, WorktreeStatus } from '../types';
 
 const DEFAULT_VISIBLE_FILES = 10;
 
@@ -15,15 +15,7 @@ interface WorktreeCardProps {
   onOpenLink: (url: string) => void;
   onGitAction: (params: {
     worktreePath: string;
-    action:
-      | 'stage_file'
-      | 'unstage_file'
-      | 'stage_all'
-      | 'unstage_all'
-      | 'discard_file'
-      | 'commit'
-      | 'push'
-      | 'fetch';
+    action: GitActionType;
     filePath?: string;
     message?: string;
     includeUnstaged?: boolean;
@@ -119,6 +111,9 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [showCommit, setShowCommit] = useState(false);
+  const [showActionsMenu, setShowActionsMenu] = useState(false);
+  const [menuAlign, setMenuAlign] = useState<'left' | 'right'>('left');
+  const actionsMenuRef = useRef<HTMLDivElement | null>(null);
   const [commitMsg, setCommitMsg] = useState('');
   const [includeUnstaged, setIncludeUnstaged] = useState(worktree.stagedCount === 0);
   const [amend, setAmend] = useState(false);
@@ -132,10 +127,71 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     setShowAllStaged(false);
     setShowAllChanges(false);
     setShowAllBranch(false);
+    setShowActionsMenu(false);
   }, [worktree.worktreePath, diffMode]);
+
+  useEffect(() => {
+    if (!showActionsMenu) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+        setShowActionsMenu(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setShowActionsMenu(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [showActionsMenu]);
 
   const isPinned = worktree.sources.includes('pinned');
   const isBusy = busyAction !== null && busyAction.startsWith(`${worktree.worktreePath}::`);
+
+  const syncDeltaParts: string[] = [];
+  if (worktree.ahead > 0) syncDeltaParts.push(`↑${worktree.ahead}`);
+  if (worktree.behind > 0) syncDeltaParts.push(`↓${worktree.behind}`);
+  const hasSyncDelta = syncDeltaParts.length > 0;
+  const syncLabel = hasSyncDelta ? `Sync (${syncDeltaParts.join(' ')})` : 'Sync';
+
+  const hasUnstagedOrUntracked =
+    diffMode === 'uncommitted' &&
+    worktree.files.some((f) => !f.staged || f.unstaged || f.untracked || f.conflicted);
+  const canMergeBase = Boolean(
+    worktree.baseBranch &&
+      worktree.branch !== worktree.baseBranch &&
+      worktree.branch !== '(detached)',
+  );
+  const pushLabel =
+    worktree.ahead > 0
+      ? `Push (↑${worktree.ahead})`
+      : !worktree.upstream
+        ? 'Push (Publish)'
+        : 'Push';
+
+  const handleToggleActionsMenu = () => {
+    if (!showActionsMenu && actionsMenuRef.current) {
+      const btnRect = actionsMenuRef.current.getBoundingClientRect();
+      const cardEl = actionsMenuRef.current.closest('.wt-card');
+      const cardRect = cardEl?.getBoundingClientRect();
+      if (cardRect && cardRect.right - btnRect.left < 185 && btnRect.right - cardRect.left >= 185) {
+        setMenuAlign('right');
+      } else {
+        setMenuAlign('left');
+      }
+    }
+    setShowActionsMenu((v) => !v);
+  };
+
+  const triggerMenuAction = (action: GitActionType) => {
+    setShowActionsMenu(false);
+    void onGitAction({ worktreePath: worktree.worktreePath, action });
+  };
 
   const stagedFiles = diffMode === 'uncommitted' ? worktree.files.filter((f) => f.staged) : [];
   const unstagedFiles =
@@ -409,53 +465,141 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             <div className="wt-actions-row">
               <button
                 type="button"
-                className="btn btn-xs"
+                className={`btn btn-xs ${hasSyncDelta ? 'btn-primary' : ''}`}
                 disabled={isBusy}
-                onClick={() =>
-                  onGitAction({ worktreePath: worktree.worktreePath, action: 'fetch' })
+                title={
+                  worktree.upstream
+                    ? `Fetch, pull --ff-only, and push with ${worktree.upstream}`
+                    : 'Fetch remote updates'
                 }
+                onClick={() => triggerMenuAction('sync')}
               >
-                Fetch
+                {syncLabel}
               </button>
-              {diffMode === 'uncommitted' && worktree.files.length > 0 && (
+
+              <div className="actions-menu-wrap" ref={actionsMenuRef}>
                 <button
                   type="button"
-                  className="btn btn-xs"
+                  className={`btn btn-xs ${showActionsMenu ? 'btn-active' : ''}`}
                   disabled={isBusy}
-                  onClick={() =>
-                    onGitAction({
-                      worktreePath: worktree.worktreePath,
-                      action:
-                        worktree.stagedCount === worktree.files.length ? 'unstage_all' : 'stage_all',
-                    })
-                  }
+                  aria-haspopup="menu"
+                  aria-expanded={showActionsMenu}
+                  onClick={handleToggleActionsMenu}
                 >
-                  {worktree.stagedCount === worktree.files.length ? 'Unstage All' : 'Stage All'}
+                  Actions ▾
                 </button>
-              )}
-              {worktree.files.length > 0 && (
-                <button
-                  type="button"
-                  className={`btn btn-xs ${showCommit ? 'btn-active' : ''}`}
-                  disabled={isBusy}
-                  onClick={() => {
-                    setIncludeUnstaged(worktree.stagedCount === 0);
-                    setShowCommit((v) => !v);
-                  }}
-                >
-                  Commit
-                </button>
-              )}
-              <button
-                type="button"
-                className={`btn btn-xs ${worktree.ahead > 0 ? 'btn-primary' : ''}`}
-                disabled={isBusy}
-                onClick={() =>
-                  onGitAction({ worktreePath: worktree.worktreePath, action: 'push' })
-                }
-              >
-                Push{worktree.ahead > 0 ? ` (${worktree.ahead})` : ''}
-              </button>
+
+                {showActionsMenu && (
+                  <div
+                    className={`actions-menu ${menuAlign === 'right' ? 'actions-menu-right' : ''}`}
+                    role="menu"
+                  >
+                    <button
+                      type="button"
+                      className="actions-menu-item"
+                      role="menuitem"
+                      disabled={isBusy || (worktree.files.length === 0 && !worktree.lastCommit)}
+                      onClick={() => {
+                        setShowActionsMenu(false);
+                        setIncludeUnstaged(worktree.stagedCount === 0);
+                        setShowCommit((v) => !v);
+                      }}
+                    >
+                      Commit…
+                    </button>
+
+                    {hasUnstagedOrUntracked && (
+                      <button
+                        type="button"
+                        className="actions-menu-item"
+                        role="menuitem"
+                        disabled={isBusy}
+                        onClick={() => triggerMenuAction('stage_all')}
+                      >
+                        Stage All
+                      </button>
+                    )}
+
+                    {diffMode === 'uncommitted' && worktree.stagedCount > 0 && (
+                      <button
+                        type="button"
+                        className="actions-menu-item"
+                        role="menuitem"
+                        disabled={isBusy}
+                        onClick={() => triggerMenuAction('unstage_all')}
+                      >
+                        Unstage All
+                      </button>
+                    )}
+
+                    <div className="actions-menu-divider" role="separator" />
+
+                    <button
+                      type="button"
+                      className="actions-menu-item"
+                      role="menuitem"
+                      disabled={isBusy}
+                      onClick={() => triggerMenuAction('push')}
+                    >
+                      {pushLabel}
+                    </button>
+
+                    <button
+                      type="button"
+                      className="actions-menu-item"
+                      role="menuitem"
+                      disabled={isBusy || !worktree.upstream}
+                      onClick={() => triggerMenuAction('pull_rebase')}
+                    >
+                      Pull (Rebase)
+                    </button>
+
+                    <button
+                      type="button"
+                      className="actions-menu-item"
+                      role="menuitem"
+                      disabled={isBusy}
+                      onClick={() => triggerMenuAction('fetch')}
+                    >
+                      Fetch
+                    </button>
+
+                    {canMergeBase && (
+                      <button
+                        type="button"
+                        className="actions-menu-item"
+                        role="menuitem"
+                        disabled={isBusy}
+                        onClick={() => triggerMenuAction('merge_base')}
+                      >
+                        Merge {worktree.baseBranch}
+                      </button>
+                    )}
+
+                    <div className="actions-menu-divider" role="separator" />
+
+                    <button
+                      type="button"
+                      className="actions-menu-item"
+                      role="menuitem"
+                      disabled={isBusy || worktree.files.length === 0}
+                      onClick={() => triggerMenuAction('stash')}
+                    >
+                      Stash Changes
+                    </button>
+
+                    <button
+                      type="button"
+                      className="actions-menu-item"
+                      role="menuitem"
+                      disabled={isBusy}
+                      onClick={() => triggerMenuAction('stash_pop')}
+                    >
+                      Pop Stash
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -511,7 +655,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
       )}
 
       {!collapsed && (
-        <div>
+        <div className="wt-body">
           {worktree.error && (
             <div className="banner banner-error">{worktree.error}</div>
           )}

@@ -429,7 +429,8 @@ server.registerTool(
   'app_git_action',
   {
     title: 'Run Git Action',
-    description: 'Internal app tool to stage, unstage, discard, commit, push, or fetch.',
+    description:
+      'Internal app tool to stage, unstage, discard, commit, push, fetch, sync, pull_rebase, merge_base, stash, or stash_pop.',
     inputSchema: {
       worktreePath: z.string(),
       action: z.enum([
@@ -441,6 +442,11 @@ server.registerTool(
         'commit',
         'push',
         'fetch',
+        'sync',
+        'pull_rebase',
+        'merge_base',
+        'stash',
+        'stash_pop',
       ]),
       filePath: z.string().optional(),
       message: z.string().optional(),

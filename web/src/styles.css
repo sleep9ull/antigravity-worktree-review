@@ -299,16 +299,24 @@ textarea {
   border: 1px solid var(--border-primary);
   border-radius: 8px;
   background: var(--bg-primary);
-  overflow: hidden;
+  overflow: visible;
 }
 
 .wt-header {
   padding: 8px 10px;
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-secondary);
+  border-top-left-radius: 7px;
+  border-top-right-radius: 7px;
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.wt-header:last-child {
+  border-bottom: none;
+  border-bottom-left-radius: 7px;
+  border-bottom-right-radius: 7px;
 }
 
 .wt-title-row {
@@ -448,6 +456,65 @@ textarea {
   flex-wrap: wrap;
 }
 
+.actions-menu-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.actions-menu {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  min-width: 175px;
+  max-width: 240px;
+  padding: 4px;
+  border-radius: 7px;
+  border: 1px solid var(--border-primary);
+  background: var(--bg-primary);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.18);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.actions-menu-right {
+  left: auto;
+  right: 0;
+}
+
+.actions-menu-item {
+  width: 100%;
+  padding: 5px 8px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: 11.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 0.1s ease;
+}
+
+.actions-menu-item:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+}
+
+.actions-menu-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.actions-menu-divider {
+  height: 1px;
+  margin: 3px 4px;
+  background: var(--border-secondary);
+}
+
 .commit-drawer {
   padding: 8px 10px;
   background: var(--bg-tertiary);
@@ -537,6 +604,12 @@ textarea {
 
 .show-more-btn:hover {
   background: var(--bg-tertiary);
+}
+
+.wt-body > .file-row:last-child,
+.wt-body > .show-more-btn:last-child {
+  border-bottom-left-radius: 7px;
+  border-bottom-right-radius: 7px;
 }
 
 .file-row:hover {

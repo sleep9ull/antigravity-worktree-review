@@ -14,6 +14,7 @@ import { WorktreeCard } from './components/WorktreeCard';
 import type {
   FileDiffPayload,
   FileEntry,
+  GitActionType,
   PrLookupResult,
   ReviewComment,
   SessionItem,
@@ -491,15 +492,7 @@ export const App: React.FC = () => {
 
   const handleGitAction = async (params: {
     worktreePath: string;
-    action:
-      | 'stage_file'
-      | 'unstage_file'
-      | 'stage_all'
-      | 'unstage_all'
-      | 'discard_file'
-      | 'commit'
-      | 'push'
-      | 'fetch';
+    action: GitActionType;
     filePath?: string;
     message?: string;
     includeUnstaged?: boolean;
@@ -526,7 +519,11 @@ export const App: React.FC = () => {
           selectedSessionId,
           prefs.diffMode,
           false,
-          params.action === 'push' || params.action === 'fetch',
+          params.action === 'push' ||
+            params.action === 'fetch' ||
+            params.action === 'sync' ||
+            params.action === 'pull_rebase' ||
+            params.action === 'merge_base',
         );
       }
       if (selectedFile && selectedFile.worktreePath === params.worktreePath) {

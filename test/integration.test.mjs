@@ -295,6 +295,7 @@ async function run() {
     assert.equal(wtC.isLinkedWorktree, true);
     assert.equal(wtB.repoName, 'repo-b');
     assert.equal(wtC.repoName, 'repo-c');
+    assert.equal(wtA.baseBranch, 'main', 'baseBranch must be populated even in uncommitted diffMode');
     assert.ok(wtA.files.some((f) => f.path === '测试 文件.txt'), 'UTF-8 filename with space must parse cleanly');
     assert.ok(wtB.touchedFiles.includes('new-in-wt.ts'), 'Double-encoded transcript args must detect touchedFiles');
     console.log(`[ok] Worktree discovery & git status verified (+${ov.totals.added} -${ov.totals.deleted} across ${ov.totals.repos} repos)`);
@@ -343,6 +344,109 @@ async function run() {
     assert.equal(postWtB.files.length, 0, 'Custom worktree should be clean after commit');
     assert.equal(postWtB.lastCommit?.subject, 'test commit in custom worktree');
     console.log('[ok] Git actions (stage_all + commit) verified');
+
+    // Git actions: sync (no upstream), push, merge_base, pull_rebase, stash & stash_pop
+    const noUpSync = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'sync' },
+    });
+    assert.ok(!noUpSync.isError, 'sync without upstream should succeed with fetch summary');
+    assert.ok(
+      noUpSync.content[0].text.includes('no upstream'),
+      `Unexpected no-upstream sync message: ${noUpSync.content[0].text}`,
+    );
+
+    // Setup bare remote and test push + sync (pull ff + push) + pull_rebase + merge_base
+    const repoBRemote = join(tmpRoot, 'remote-b.git');
+    git(tmpRoot, ['init', '--bare', '-b', 'main', repoBRemote]);
+    git(repoBMain, ['config', 'user.name', 'Test User']);
+    git(repoBMain, ['config', 'user.email', 'test@example.com']);
+    git(repoBMain, ['remote', 'add', 'origin', repoBRemote]);
+    git(repoBMain, ['push', '-u', 'origin', 'main']);
+
+    // Commit on main & push to origin/main, then merge_base into custom worktree
+    writeFileSync(join(repoBMain, 'from-main.txt'), 'main update\n');
+    git(repoBMain, ['add', 'from-main.txt']);
+    git(repoBMain, ['commit', '-m', 'advance main']);
+    git(repoBMain, ['push', 'origin', 'main']);
+
+    const mergeBaseRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'merge_base' },
+    });
+    assert.ok(!mergeBaseRes.isError, `merge_base failed: ${mergeBaseRes.content?.[0]?.text}`);
+    assert.ok(existsSync(join(repoBCustomWt, 'from-main.txt')), 'merge_base must bring main changes into branch');
+
+    // Push custom worktree branch (sets upstream) & test sync pull/push + pull_rebase
+    const pushWtRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'push' },
+    });
+    assert.ok(!pushWtRes.isError, `push failed: ${pushWtRes.content?.[0]?.text}`);
+
+    const repoBClone = join(tmpRoot, 'clone-b');
+    git(tmpRoot, ['clone', '-b', 'wt-custom', repoBRemote, repoBClone]);
+    git(repoBClone, ['config', 'user.name', 'Other Dev']);
+    git(repoBClone, ['config', 'user.email', 'other@example.com']);
+    writeFileSync(join(repoBClone, 'remote-ff.txt'), 'from remote ff\n');
+    git(repoBClone, ['add', 'remote-ff.txt']);
+    git(repoBClone, ['commit', '-m', 'remote ff commit']);
+    git(repoBClone, ['push', 'origin', 'wt-custom']);
+
+    // Local commit after fetching would diverge, so test sync while only behind first:
+    const syncPullRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'sync' },
+    });
+    assert.ok(!syncPullRes.isError, `sync pull failed: ${syncPullRes.content?.[0]?.text}`);
+    assert.ok(existsSync(join(repoBCustomWt, 'remote-ff.txt')), 'sync must ff-pull remote commit');
+
+    // Test sync when ahead
+    writeFileSync(join(repoBCustomWt, 'local-ahead.txt'), 'local ahead\n');
+    git(repoBCustomWt, ['add', 'local-ahead.txt']);
+    git(repoBCustomWt, ['commit', '-m', 'local ahead commit']);
+    const syncPushRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'sync' },
+    });
+    assert.ok(!syncPushRes.isError, `sync push failed: ${syncPushRes.content?.[0]?.text}`);
+    git(repoBClone, ['pull', '--ff-only']);
+    assert.ok(existsSync(join(repoBClone, 'local-ahead.txt')), 'sync must push local commit to remote');
+
+    // Diverge both sides and test pull_rebase
+    writeFileSync(join(repoBClone, 'remote-rebase.txt'), 'remote rebase\n');
+    git(repoBClone, ['add', 'remote-rebase.txt']);
+    git(repoBClone, ['commit', '-m', 'remote rebase commit']);
+    git(repoBClone, ['push', 'origin', 'wt-custom']);
+
+    writeFileSync(join(repoBCustomWt, 'local-rebase.txt'), 'local rebase\n');
+    git(repoBCustomWt, ['add', 'local-rebase.txt']);
+    git(repoBCustomWt, ['commit', '-m', 'local rebase commit']);
+
+    const rebaseRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'pull_rebase' },
+    });
+    assert.ok(!rebaseRes.isError, `pull_rebase failed: ${rebaseRes.content?.[0]?.text}`);
+    assert.ok(existsSync(join(repoBCustomWt, 'remote-rebase.txt')), 'pull_rebase must bring remote commit');
+    assert.ok(existsSync(join(repoBCustomWt, 'local-rebase.txt')), 'pull_rebase must keep local commit');
+
+    // Stash & stash_pop (including untracked file) on repoCAgyWt
+    writeFileSync(join(repoCAgyWt, 'untracked-stash.txt'), 'temp untracked\n');
+    const stashRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoCAgyWt, action: 'stash' },
+    });
+    assert.ok(!stashRes.isError, `stash failed: ${stashRes.content?.[0]?.text}`);
+    assert.ok(!existsSync(join(repoCAgyWt, 'untracked-stash.txt')), 'stash must include untracked files');
+
+    const popRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoCAgyWt, action: 'stash_pop' },
+    });
+    assert.ok(!popRes.isError, `stash_pop failed: ${popRes.content?.[0]?.text}`);
+    assert.ok(existsSync(join(repoCAgyWt, 'untracked-stash.txt')), 'stash_pop must restore untracked file');
+    console.log('[ok] Git actions (sync, push, pull_rebase, merge_base, stash, stash_pop) verified');
 
     // Ignore / pin / prefs management
     await client.callTool({

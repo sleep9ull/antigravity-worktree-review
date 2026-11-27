@@ -91,6 +91,21 @@ export interface PrLookupResult {
   message?: string;
 }
 
+export type GitActionType =
+  | 'stage_file'
+  | 'unstage_file'
+  | 'stage_all'
+  | 'unstage_all'
+  | 'discard_file'
+  | 'commit'
+  | 'push'
+  | 'fetch'
+  | 'sync'
+  | 'pull_rebase'
+  | 'merge_base'
+  | 'stash'
+  | 'stash_pop';
+
 export interface UiPrefs {
   diffMode: 'uncommitted' | 'branch';
   diffLayout: 'stacked' | 'split';
