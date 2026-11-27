@@ -728,18 +728,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             <>
               {stagedFiles.length > 0 && (
                 <>
-                  <div className="file-group-label">
-                    <span>Staged Changes ({stagedFiles.length})</span>
-                    {stagedFiles.length > DEFAULT_VISIBLE_FILES && (
-                      <button
-                        type="button"
-                        className="file-group-toggle"
-                        onClick={() => setShowAllStaged((v) => !v)}
-                      >
-                        {showAllStaged ? 'Show less' : 'Show all'}
-                      </button>
-                    )}
-                  </div>
+                  <div className="file-group-label">Staged Changes ({stagedFiles.length})</div>
                   {renderFileSection(stagedFiles, true, showAllStaged, () =>
                     setShowAllStaged((v) => !v),
                   )}
@@ -747,18 +736,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               )}
               {unstagedFiles.length > 0 && (
                 <>
-                  <div className="file-group-label">
-                    <span>Changes ({unstagedFiles.length})</span>
-                    {unstagedFiles.length > DEFAULT_VISIBLE_FILES && (
-                      <button
-                        type="button"
-                        className="file-group-toggle"
-                        onClick={() => setShowAllChanges((v) => !v)}
-                      >
-                        {showAllChanges ? 'Show less' : 'Show all'}
-                      </button>
-                    )}
-                  </div>
+                  <div className="file-group-label">Changes ({unstagedFiles.length})</div>
                   {renderFileSection(unstagedFiles, false, showAllChanges, () =>
                     setShowAllChanges((v) => !v),
                   )}
