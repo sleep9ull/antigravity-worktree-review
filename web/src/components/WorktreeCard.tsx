@@ -114,6 +114,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [showActionsMenu, setShowActionsMenu] = useState(false);
   const [menuAlign, setMenuAlign] = useState<'left' | 'right'>('left');
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [commitMsg, setCommitMsg] = useState('');
   const [includeUnstaged, setIncludeUnstaged] = useState(worktree.stagedCount === 0);
   const [amend, setAmend] = useState(false);
@@ -200,9 +201,36 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
       : worktree.files;
 
   const handleCopyPath = () => {
-    navigator.clipboard?.writeText(worktree.worktreePath).catch(() => {});
+    const fallbackCopy = () => {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = worktree.worktreePath;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      } catch {
+        // Ignore fallback failure in restricted environments
+      }
+    };
+
+    if (navigator.clipboard?.writeText) {
+      navigator.clipboard.writeText(worktree.worktreePath).catch(fallbackCopy);
+    } else {
+      fallbackCopy();
+    }
+
+    if (copyTimerRef.current) {
+      clearTimeout(copyTimerRef.current);
+    }
     setCopiedPath(true);
-    setTimeout(() => setCopiedPath(false), 1500);
+    copyTimerRef.current = setTimeout(() => {
+      setCopiedPath(false);
+      copyTimerRef.current = null;
+    }, 1500);
   };
 
   const handleCommitSubmit = async (e: React.FormEvent) => {
@@ -420,11 +448,32 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         </div>
 
         <div className="wt-path-row">
-          <span className="wt-path-text" title={worktree.worktreePath}>
-            {worktree.worktreePath}
-          </span>
-          <button type="button" className="icon-btn" onClick={handleCopyPath} title="Copy path">
-            {copiedPath ? '✓' : 'Copy'}
+          <button
+            type="button"
+            className={`wt-path-btn ${copiedPath ? 'copied' : ''}`}
+            onClick={handleCopyPath}
+            title={copiedPath ? 'Copied path' : `Click to copy: ${worktree.worktreePath}`}
+          >
+            <span className="wt-path-text">{worktree.worktreePath}</span>
+            <span className="wt-path-copy-icon" aria-hidden="true">
+              {copiedPath ? (
+                <>✓ Copied</>
+              ) : (
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.4"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                  <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+                </svg>
+              )}
+            </span>
           </button>
         </div>
 
