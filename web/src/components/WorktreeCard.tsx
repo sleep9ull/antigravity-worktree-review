@@ -375,6 +375,24 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         <div className="wt-meta-row">
           <div className="wt-meta-left">
             <span className="badge badge-branch" title={worktree.branch}>
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.5"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+                style={{ flexShrink: 0 }}
+              >
+                <circle cx="4.5" cy="3.5" r="1.75" />
+                <circle cx="4.5" cy="12.5" r="1.75" />
+                <circle cx="11.5" cy="5.5" r="1.75" />
+                <path d="M4.5 5.25v5.5" />
+                <path d="M11.5 7.25c0 2.2-1.8 3.25-7 3.25" />
+              </svg>
               {worktree.branch}
               {(worktree.ahead > 0 || worktree.behind > 0) &&
                 ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
