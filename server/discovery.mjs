@@ -1,6 +1,6 @@
 import { existsSync, openSync, readFileSync, readSync, closeSync, readdirSync, realpathSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { resolveWorktreeInfo } from './git.mjs';
 import {
   CONV_ID_RE,
@@ -21,6 +21,22 @@ const SOURCE_PRIORITY = {
 
 const transcriptCache = new Map();
 
+const IGNORED_GEMINI_SUBDIRS = [
+  '/.gemini/config',
+  '/.gemini/antigravity/brain',
+  '/.gemini/antigravity/builtin',
+  '/.gemini/antigravity/plugin_data',
+  '/.gemini/antigravity/sidecar_data',
+  '/.gemini/antigravity/bin',
+  '/.gemini/antigravity/implicit',
+  '/.gemini/antigravity/knowledge',
+  '/.gemini/antigravity/code_tracker',
+];
+
+function isIgnoredGeminiPath(p) {
+  return IGNORED_GEMINI_SUBDIRS.some((sub) => p.includes(`${sub}/`) || p.endsWith(sub));
+}
+
 function isIgnoredSystemPath(p) {
   return (
     p.startsWith('/dev/') ||
@@ -32,7 +48,7 @@ function isIgnoredSystemPath(p) {
     p.startsWith('/var/run/') ||
     p.startsWith('/Applications/') ||
     p.startsWith('/Library/') ||
-    p.includes('/.gemini/')
+    isIgnoredGeminiPath(p)
   );
 }
 
@@ -64,22 +80,46 @@ export function unwrapArgString(val) {
   return val;
 }
 
-export function extractCommandPaths(cmd, addFn) {
+function resolveMaybeRelative(rawToken, baseDir) {
+  let tok = String(rawToken || '').trim().replace(/^['"`]+|['"`]+$/g, '');
+  if (!tok) return '';
+  if (tok.startsWith('~/')) {
+    return join(homedir(), tok.slice(2));
+  }
+  if (tok.startsWith('/')) return tok;
+  if (baseDir && baseDir.startsWith('/')) {
+    return resolve(baseDir, tok);
+  }
+  return '';
+}
+
+export function extractCommandPaths(cmd, addFn, baseCwd = '') {
   if (typeof cmd !== 'string' || !cmd.trim()) return;
+
+  let effectiveBase = cleanCandidatePath(baseCwd);
 
   const cdRegex = /(?:^|[;&|(\s])cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+))/g;
   for (const m of cmd.matchAll(cdRegex)) {
-    addFn(m[1] || m[2] || m[3]);
+    const resolved = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase);
+    if (resolved) {
+      effectiveBase = resolved;
+      addFn(resolved);
+    }
   }
 
   const gitCRegex = /\bgit\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+))/g;
   for (const m of cmd.matchAll(gitCRegex)) {
-    addFn(m[1] || m[2] || m[3]);
+    const resolved = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase);
+    if (resolved) {
+      effectiveBase = resolved;
+      addFn(resolved);
+    }
   }
 
-  const wtAddRegex = /\bgit\s+worktree\s+add\b([^;&|\n]+)/g;
+  const wtAddRegex = /\bgit(?:\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+)))?\s+worktree\s+add\b([^;&|\n]+)/g;
   for (const m of cmd.matchAll(wtAddRegex)) {
-    const tokens = m[1].match(/(?:"[^"]+"|'[^']+'|\S+)/g) || [];
+    const repoBase = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase) || effectiveBase;
+    const tokens = m[4].match(/(?:"[^"]+"|'[^']+'|\S+)/g) || [];
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
       if (tok === '-b' || tok === '-B' || tok === '--orphan') {
@@ -87,7 +127,8 @@ export function extractCommandPaths(cmd, addFn) {
         continue;
       }
       if (tok.startsWith('-')) continue;
-      addFn(tok);
+      const resolved = resolveMaybeRelative(tok, repoBase);
+      if (resolved) addFn(resolved);
       break;
     }
   }
@@ -151,6 +192,7 @@ function findNearestExistingDir(candidatePath) {
     }
     const parent = dirname(curr);
     if (!parent || parent === curr) break;
+    if (basename(parent) === 'worktrees') return null;
     curr = parent;
   }
   return null;
@@ -558,23 +600,47 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
     }
   }
 
-  const list = Array.from(worktreesByRoot.values()).map((w) => {
-    const sources = Array.from(w.sources).sort(
-      (a, b) => (SOURCE_PRIORITY[a] ?? 99) - (SOURCE_PRIORITY[b] ?? 99),
-    );
-    return {
-      worktreePath: w.worktreePath,
-      repoName: w.repoName,
-      isLinkedWorktree: w.isLinkedWorktree,
-      sources,
-      primaryPriority: SOURCE_PRIORITY[sources[0]] ?? 99,
-      touchedFiles: Array.from(w.touchedFiles),
-    };
-  });
+  const rawValues = Array.from(worktreesByRoot.values());
+  const commonDirsWithLinkedWt = new Set();
+  for (const w of rawValues) {
+    if (w.isLinkedWorktree && w.gitCommonDir) {
+      commonDirsWithLinkedWt.add(w.gitCommonDir);
+    }
+  }
+
+  const list = rawValues
+    .filter((w) => {
+      if (
+        !w.isLinkedWorktree &&
+        w.gitCommonDir &&
+        commonDirsWithLinkedWt.has(w.gitCommonDir) &&
+        !w.sources.has('pinned') &&
+        !w.sources.has('edited')
+      ) {
+        return false;
+      }
+      return true;
+    })
+    .map((w) => {
+      const sources = Array.from(w.sources).sort(
+        (a, b) => (SOURCE_PRIORITY[a] ?? 99) - (SOURCE_PRIORITY[b] ?? 99),
+      );
+      return {
+        worktreePath: w.worktreePath,
+        repoName: w.repoName,
+        isLinkedWorktree: w.isLinkedWorktree,
+        sources,
+        primaryPriority: SOURCE_PRIORITY[sources[0]] ?? 99,
+        touchedFiles: Array.from(w.touchedFiles),
+      };
+    });
 
   list.sort((a, b) => {
     if (a.primaryPriority !== b.primaryPriority) {
       return a.primaryPriority - b.primaryPriority;
+    }
+    if (a.isLinkedWorktree !== b.isLinkedWorktree) {
+      return a.isLinkedWorktree ? -1 : 1;
     }
     return a.worktreePath.localeCompare(b.worktreePath);
   });

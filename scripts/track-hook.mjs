@@ -1,9 +1,21 @@
 #!/usr/bin/env node
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 const CONV_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
+
+const IGNORED_GEMINI_SUBDIRS = [
+  '/.gemini/config',
+  '/.gemini/antigravity/brain',
+  '/.gemini/antigravity/builtin',
+  '/.gemini/antigravity/plugin_data',
+  '/.gemini/antigravity/sidecar_data',
+  '/.gemini/antigravity/bin',
+  '/.gemini/antigravity/implicit',
+  '/.gemini/antigravity/knowledge',
+  '/.gemini/antigravity/code_tracker',
+];
 
 function resolveDataDir() {
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim()) {
@@ -26,6 +38,10 @@ function cleanPathToken(raw) {
   return s;
 }
 
+function isIgnoredGeminiPath(p) {
+  return IGNORED_GEMINI_SUBDIRS.some((sub) => p.includes(`${sub}/`) || p.endsWith(sub));
+}
+
 function addCandidate(set, raw) {
   const cleaned = cleanPathToken(raw);
   if (!cleaned) return;
@@ -38,30 +54,55 @@ function addCandidate(set, raw) {
     cleaned.startsWith('/etc/') ||
     cleaned.startsWith('/var/run/') ||
     cleaned.startsWith('/Applications/') ||
-    cleaned.includes('/.gemini/')
+    cleaned.startsWith('/Library/') ||
+    isIgnoredGeminiPath(cleaned)
   ) {
     return;
   }
   set.add(cleaned);
 }
 
-function extractCommandPaths(cmd, out) {
+function resolveMaybeRelative(rawToken, baseDir) {
+  let tok = String(rawToken || '').trim().replace(/^['"`]+|['"`]+$/g, '');
+  if (!tok) return '';
+  if (tok.startsWith('~/')) {
+    return join(homedir(), tok.slice(2));
+  }
+  if (tok.startsWith('/')) return tok;
+  if (baseDir && baseDir.startsWith('/')) {
+    return resolve(baseDir, tok);
+  }
+  return '';
+}
+
+function extractCommandPaths(cmd, out, baseCwd = '') {
   if (typeof cmd !== 'string' || !cmd.trim()) return;
+
+  let effectiveBase = cleanPathToken(baseCwd);
 
   // 1. Explicit cd <dir>, git -C <dir>, git worktree add [flags] <path>
   const cdRegex = /(?:^|[;&|(\s])cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+))/g;
   for (const m of cmd.matchAll(cdRegex)) {
-    addCandidate(out, m[1] || m[2] || m[3]);
+    const resolved = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase);
+    if (resolved) {
+      effectiveBase = resolved;
+      addCandidate(out, resolved);
+    }
   }
 
   const gitCRegex = /\bgit\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+))/g;
   for (const m of cmd.matchAll(gitCRegex)) {
-    addCandidate(out, m[1] || m[2] || m[3]);
+    const resolved = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase);
+    if (resolved) {
+      effectiveBase = resolved;
+      addCandidate(out, resolved);
+    }
   }
 
-  const wtAddRegex = /\bgit\s+worktree\s+add\b([^;&|\n]+)/g;
+  const wtAddRegex = /\bgit(?:\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+)))?\s+worktree\s+add\b([^;&|\n]+)/g;
   for (const m of cmd.matchAll(wtAddRegex)) {
-    const tokens = m[1].match(/(?:"[^"]+"|'[^']+'|\S+)/g) || [];
+    const repoBase = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase) || effectiveBase;
+    const tokens = m[4].match(/(?:"[^"]+"|'[^']+'|\S+)/g) || [];
     for (let i = 0; i < tokens.length; i++) {
       const tok = tokens[i];
       if (tok === '-b' || tok === '-B' || tok === '--orphan') {
@@ -69,7 +110,8 @@ function extractCommandPaths(cmd, out) {
         continue;
       }
       if (tok.startsWith('-')) continue;
-      addCandidate(out, tok);
+      const resolved = resolveMaybeRelative(tok, repoBase);
+      if (resolved) addCandidate(out, resolved);
       break;
     }
   }
@@ -118,7 +160,7 @@ function extractPathsFromHook(payload) {
 
   const cmd = args.CommandLine ?? args.commandLine ?? args.command ?? '';
   if (typeof cmd === 'string' && cmd) {
-    extractCommandPaths(cmd, paths);
+    extractCommandPaths(cmd, paths, typeof payload?.cwd === 'string' ? payload.cwd : '');
   }
 
   if (typeof payload?.cwd === 'string') {

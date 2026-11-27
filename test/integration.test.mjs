@@ -34,6 +34,9 @@ async function run() {
   const repoA = join(tmpRoot, 'repos', 'repo-a');
   const repoBMain = join(tmpRoot, 'repos', 'repo-b');
   const repoBCustomWt = join(tmpRoot, 'custom-wt-zone', 'wt-feature-b');
+  const repoCMain = join(tmpRoot, 'repos', 'repo-c');
+  const repoCAgyWt = join(tmpRoot, '.gemini', 'antigravity', 'worktrees', 'repo-c', 'feat-wt');
+  const noiseBrainDir = join(tmpRoot, '.gemini', 'antigravity', 'brain', 'noise-repo');
   const convId = '11111111-2222-3333-4444-555555555555';
 
   let client;
@@ -73,6 +76,20 @@ async function run() {
     git(repoBMain, ['worktree', 'add', '-b', 'wt-custom', repoBCustomWt]);
     writeFileSync(join(repoBCustomWt, 'index.js'), 'console.log("b modified in custom wt");\nconsole.log("extra");\n');
     writeFileSync(join(repoBCustomWt, 'new-in-wt.ts'), 'export const x = 42;\n');
+
+    mkdirSync(repoCMain, { recursive: true });
+    git(repoCMain, ['init', '-b', 'main']);
+    writeFileSync(join(repoCMain, 'c.txt'), 'c init\n');
+    git(repoCMain, ['add', '-A']);
+    git(repoCMain, ['commit', '-m', 'init repo-c']);
+    mkdirSync(dirname(repoCAgyWt), { recursive: true });
+    git(repoCMain, ['worktree', 'add', '-b', 'feat-wt', repoCAgyWt]);
+    writeFileSync(join(repoCAgyWt, 'c.txt'), 'c modified in agy worktree\n');
+
+    // Noise git repo under .gemini/antigravity/brain/ must remain ignored
+    mkdirSync(noiseBrainDir, { recursive: true });
+    git(noiseBrainDir, ['init', '-b', 'main']);
+    writeFileSync(join(noiseBrainDir, 'noise.txt'), 'ignore me\n');
 
     // 3. Test track-hook.mjs stdin/stdout contract & speed
     const hookPayload1 = {
@@ -136,6 +153,14 @@ async function run() {
               CommandLine: JSON.stringify(`git -C "${repoBCustomWt}" status`),
             },
           },
+          {
+            name: 'run_command',
+            args: {
+              CommandLine: JSON.stringify(
+                `git -C "${repoCMain}" worktree add -b feat-wt "../../.gemini/antigravity/worktrees/repo-c/feat-wt" && cat "${join(noiseBrainDir, 'noise.txt')}"`,
+              ),
+            },
+          },
         ],
       }),
     ];
@@ -185,13 +210,20 @@ async function run() {
       arguments: { conversationId: convId, diffMode: 'uncommitted', forceRescan: true },
     });
     const ov = ovRes.structuredContent.overview;
-    assert.equal(ov.totals.repos, 2, `Expected 2 worktrees, got ${ov.totals.repos}`);
+    assert.equal(ov.totals.repos, 3, `Expected 3 worktrees, got ${ov.totals.repos}`);
     const wtA = ov.worktrees.find((w) => w.worktreePath === repoA);
     const wtB = ov.worktrees.find((w) => w.worktreePath === repoBCustomWt);
-    assert.ok(wtA && wtB, 'Both repo-a and custom linked worktree must be discovered');
+    const wtC = ov.worktrees.find((w) => w.worktreePath === repoCAgyWt);
+    const mainC = ov.worktrees.find((w) => w.worktreePath === repoCMain);
+    const noiseBrain = ov.worktrees.find((w) => w.worktreePath === noiseBrainDir);
+    assert.ok(wtA && wtB && wtC, 'repo-a, custom linked worktree, and .gemini/antigravity/worktrees linked worktree must be discovered');
+    assert.equal(mainC, undefined, 'Unedited main checkout for repo-c must be suppressed when linked worktree is present');
+    assert.equal(noiseBrain, undefined, 'Repos under .gemini/antigravity/brain/ must remain ignored');
     assert.equal(wtA.isLinkedWorktree, false);
     assert.equal(wtB.isLinkedWorktree, true);
+    assert.equal(wtC.isLinkedWorktree, true);
     assert.equal(wtB.repoName, 'repo-b');
+    assert.equal(wtC.repoName, 'repo-c');
     assert.ok(wtA.files.some((f) => f.path === '测试 文件.txt'), 'UTF-8 filename with space must parse cleanly');
     assert.ok(wtB.touchedFiles.includes('new-in-wt.ts'), 'Double-encoded transcript args must detect touchedFiles');
     console.log(`[ok] Worktree discovery & git status verified (+${ov.totals.added} -${ov.totals.deleted} across ${ov.totals.repos} repos)`);
@@ -250,7 +282,7 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId },
     });
-    assert.equal(afterIgnore.structuredContent.overview.totals.repos, 1);
+    assert.equal(afterIgnore.structuredContent.overview.totals.repos, 2);
 
     await client.callTool({
       name: 'app_manage_worktree',
@@ -260,7 +292,7 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId },
     });
-    assert.equal(afterPin.structuredContent.overview.totals.repos, 2);
+    assert.equal(afterPin.structuredContent.overview.totals.repos, 3);
 
     const prefsRes = await client.callTool({
       name: 'app_save_prefs',
