@@ -650,7 +650,7 @@ textarea {
 }
 
 .file-list-scroll.expanded {
-  max-height: min(420px, 55vh);
+  max-height: 420px;
   overflow-y: auto;
   overscroll-behavior: contain;
 }
@@ -659,6 +659,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 6px;
+  height: 28px;
   padding: 5px 10px;
   border-bottom: 1px solid var(--border-secondary);
   cursor: pointer;

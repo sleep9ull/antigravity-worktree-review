@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { FileEntry, GitActionType, PrLookupResult, WorktreeStatus } from '../types';
 
-const DEFAULT_VISIBLE_FILES = 10;
+const DEFAULT_VISIBLE_FILES = 7;
 
 interface WorktreeCardProps {
   worktree: WorktreeStatus;
