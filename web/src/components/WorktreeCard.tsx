@@ -1,0 +1,498 @@
+import React, { useState } from 'react';
+import type { FileEntry, PrLookupResult, WorktreeStatus } from '../types';
+
+interface WorktreeCardProps {
+  worktree: WorktreeStatus;
+  prResult?: PrLookupResult;
+  diffMode: 'uncommitted' | 'branch';
+  selectedFile: { worktreePath: string; filePath: string; staged: boolean } | null;
+  busyAction: string | null;
+  canOpenLinks: boolean;
+  onSelectFile: (worktreePath: string, file: FileEntry, staged: boolean) => void;
+  onOpenInEditor: (absolutePath: string) => void;
+  onOpenLink: (url: string) => void;
+  onGitAction: (params: {
+    worktreePath: string;
+    action:
+      | 'stage_file'
+      | 'unstage_file'
+      | 'stage_all'
+      | 'unstage_all'
+      | 'discard_file'
+      | 'commit'
+      | 'push'
+      | 'fetch';
+    filePath?: string;
+    message?: string;
+    includeUnstaged?: boolean;
+    amend?: boolean;
+  }) => Promise<boolean>;
+  onRemoveWorktree: (worktreePath: string, isPinned: boolean) => void;
+}
+
+const SOURCE_LABELS: Record<string, string> = {
+  pinned: 'Pinned',
+  edited: 'Edited',
+  command: 'Cmd',
+  read: 'Read',
+  mentioned: 'Mentioned',
+};
+
+function renderPrBadge(
+  prResult: PrLookupResult | undefined,
+  onOpenLink: (url: string) => void,
+  canOpenLinks: boolean,
+) {
+  if (!prResult) {
+    return <span className="badge badge-src">PR …</span>;
+  }
+  if (prResult.status === 'no_pr' || prResult.status === 'not_github') {
+    return null;
+  }
+  if (prResult.status === 'unauthenticated' || prResult.status === 'no_gh') {
+    return (
+      <span className="badge badge-src" title={prResult.message || 'GitHub CLI unavailable'}>
+        PR: {prResult.status === 'no_gh' ? 'no gh' : 'auth needed'}
+      </span>
+    );
+  }
+  if (prResult.status === 'error') {
+    return (
+      <span className="badge badge-src" title={prResult.message}>
+        PR err
+      </span>
+    );
+  }
+  const pr = prResult.pr;
+  if (!pr) return null;
+
+  let cls = 'badge-pr-open';
+  if (pr.isDraft) cls = 'badge-pr-draft';
+  else if (pr.state === 'MERGED') cls = 'badge-pr-merged';
+  else if (pr.state === 'CLOSED') cls = 'badge-pr-closed';
+
+  let checkLabel = '';
+  if (pr.checks.total > 0) {
+    if (pr.checks.summary === 'pass') checkLabel = ` · ✓${pr.checks.passed}/${pr.checks.total}`;
+    else if (pr.checks.summary === 'fail') checkLabel = ` · ✕${pr.checks.failed}/${pr.checks.total}`;
+    else checkLabel = ` · ◔${pr.checks.pending}/${pr.checks.total}`;
+  }
+
+  let reviewLabel = '';
+  if (pr.reviewDecision === 'APPROVED') reviewLabel = ' · Approved';
+  else if (pr.reviewDecision === 'CHANGES_REQUESTED') reviewLabel = ' · Changes req';
+
+  const label = `#${pr.number} ${pr.isDraft ? 'Draft' : pr.state}${checkLabel}${reviewLabel}`;
+  return (
+    <button
+      type="button"
+      className={`badge ${cls}`}
+      title={`${pr.title}\n${pr.headRefName} → ${pr.baseRefName}\n${pr.url}`}
+      onClick={(e) => {
+        e.stopPropagation();
+        if (pr.url && canOpenLinks) {
+          onOpenLink(pr.url);
+        } else if (pr.url) {
+          navigator.clipboard?.writeText(pr.url).catch(() => {});
+        }
+      }}
+    >
+      {label}
+    </button>
+  );
+}
+
+export const WorktreeCard: React.FC<WorktreeCardProps> = ({
+  worktree,
+  prResult,
+  diffMode,
+  selectedFile,
+  busyAction,
+  canOpenLinks,
+  onSelectFile,
+  onOpenInEditor,
+  onOpenLink,
+  onGitAction,
+  onRemoveWorktree,
+}) => {
+  const [collapsed, setCollapsed] = useState(false);
+  const [showCommit, setShowCommit] = useState(false);
+  const [commitMsg, setCommitMsg] = useState('');
+  const [includeUnstaged, setIncludeUnstaged] = useState(worktree.stagedCount === 0);
+  const [amend, setAmend] = useState(false);
+  const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
+  const [copiedPath, setCopiedPath] = useState(false);
+
+  const isPinned = worktree.sources.includes('pinned');
+  const isBusy = busyAction !== null && busyAction.startsWith(`${worktree.worktreePath}::`);
+
+  const stagedFiles = diffMode === 'uncommitted' ? worktree.files.filter((f) => f.staged) : [];
+  const unstagedFiles =
+    diffMode === 'uncommitted'
+      ? worktree.files.filter((f) => f.unstaged || f.untracked || f.conflicted || !f.staged)
+      : worktree.files;
+
+  const handleCopyPath = () => {
+    navigator.clipboard?.writeText(worktree.worktreePath).catch(() => {});
+    setCopiedPath(true);
+    setTimeout(() => setCopiedPath(false), 1500);
+  };
+
+  const handleCommitSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const ok = await onGitAction({
+      worktreePath: worktree.worktreePath,
+      action: 'commit',
+      message: commitMsg,
+      includeUnstaged,
+      amend,
+    });
+    if (ok) {
+      setCommitMsg('');
+      setAmend(false);
+      setShowCommit(false);
+    }
+  };
+
+  const renderFileRow = (file: FileEntry, stagedGroup: boolean) => {
+    const isSelected =
+      selectedFile?.worktreePath === worktree.worktreePath &&
+      selectedFile?.filePath === file.path &&
+      selectedFile?.staged === stagedGroup;
+    const isConfirmingDiscard = confirmDiscardPath === `${stagedGroup}:${file.path}`;
+    const absPath = `${worktree.worktreePath}/${file.path}`;
+
+    const addedVal =
+      diffMode === 'uncommitted'
+        ? stagedGroup
+          ? file.stagedAdded ?? file.added
+          : file.unstagedAdded ?? file.added
+        : file.added;
+    const deletedVal =
+      diffMode === 'uncommitted'
+        ? stagedGroup
+          ? file.stagedDeleted ?? file.deleted
+          : file.unstagedDeleted ?? file.deleted
+        : file.deleted;
+
+    return (
+      <div
+        key={`${stagedGroup ? 'staged' : 'unstaged'}:${file.path}`}
+        className={`file-row ${isSelected ? 'selected' : ''}`}
+        onClick={() => onSelectFile(worktree.worktreePath, file, stagedGroup)}
+        title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+      >
+        <span className={`file-status status-${file.status}`}>{file.status}</span>
+        {file.touchedInSession && (
+          <span className="file-touched-dot" title="Edited in this session" />
+        )}
+        <span className="file-path">
+          {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
+        </span>
+
+        <span className="file-stats">
+          {file.isBinary ? (
+            <span className="muted">bin</span>
+          ) : (
+            <>
+              {addedVal > 0 && <span className="stat-add">+{addedVal}</span>}
+              {deletedVal > 0 && <span className="stat-del">-{deletedVal}</span>}
+            </>
+          )}
+        </span>
+
+        <span className="file-actions" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="icon-btn"
+            title="Open file in Antigravity side panel"
+            onClick={() => onOpenInEditor(absPath)}
+          >
+            ↗
+          </button>
+
+          {diffMode === 'uncommitted' && stagedGroup && (
+            <button
+              type="button"
+              className="icon-btn"
+              title="Unstage file"
+              disabled={isBusy}
+              onClick={() =>
+                onGitAction({
+                  worktreePath: worktree.worktreePath,
+                  action: 'unstage_file',
+                  filePath: file.path,
+                })
+              }
+            >
+              −
+            </button>
+          )}
+
+          {diffMode === 'uncommitted' && !stagedGroup && (
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                title="Stage file"
+                disabled={isBusy}
+                onClick={() =>
+                  onGitAction({
+                    worktreePath: worktree.worktreePath,
+                    action: 'stage_file',
+                    filePath: file.path,
+                  })
+                }
+              >
+                +
+              </button>
+              {isConfirmingDiscard ? (
+                <>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-xs"
+                    disabled={isBusy}
+                    onClick={async () => {
+                      await onGitAction({
+                        worktreePath: worktree.worktreePath,
+                        action: 'discard_file',
+                        filePath: file.path,
+                      });
+                      setConfirmDiscardPath(null);
+                    }}
+                  >
+                    Confirm
+                  </button>
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    onClick={() => setConfirmDiscardPath(null)}
+                  >
+                    ✕
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className="icon-btn danger"
+                  title={file.untracked ? 'Delete untracked file' : 'Discard unstaged changes'}
+                  disabled={isBusy}
+                  onClick={() => setConfirmDiscardPath(`${stagedGroup}:${file.path}`)}
+                >
+                  ↺
+                </button>
+              )}
+            </>
+          )}
+        </span>
+      </div>
+    );
+  };
+
+  return (
+    <section className="wt-card">
+      <div className="wt-header">
+        <div className="wt-title-row">
+          <div className="wt-title-left">
+            <button
+              type="button"
+              className="wt-collapse-btn"
+              onClick={() => setCollapsed((v) => !v)}
+            >
+              <span>{collapsed ? '▸' : '▾'}</span>
+              <span className="wt-repo-name">{worktree.repoName}</span>
+            </button>
+
+            {worktree.isLinkedWorktree && (
+              <span className="badge badge-wt" title="Git linked worktree">
+                WT
+              </span>
+            )}
+
+            {worktree.sources.slice(0, 2).map((src) => (
+              <span key={src} className="badge badge-src">
+                {SOURCE_LABELS[src] ?? src}
+              </span>
+            ))}
+          </div>
+
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+            <span className="file-stats">
+              <span className="stat-add">+{worktree.totalAdded}</span>
+              <span className="stat-del">-{worktree.totalDeleted}</span>
+            </span>
+            <button
+              type="button"
+              className="icon-btn"
+              title={isPinned ? 'Unpin worktree from session' : 'Hide worktree from session'}
+              onClick={() => onRemoveWorktree(worktree.worktreePath, isPinned)}
+            >
+              ×
+            </button>
+          </div>
+        </div>
+
+        <div className="wt-path-row">
+          <span className="wt-path-text" title={worktree.worktreePath}>
+            {worktree.worktreePath}
+          </span>
+          <button type="button" className="icon-btn" onClick={handleCopyPath} title="Copy path">
+            {copiedPath ? '✓' : 'Copy'}
+          </button>
+        </div>
+
+        <div className="wt-meta-row">
+          <div className="wt-meta-left">
+            <span className="badge badge-branch" title={worktree.branch}>
+              {worktree.branch}
+              {(worktree.ahead > 0 || worktree.behind > 0) &&
+                ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
+            </span>
+            {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (
+              <span className="badge badge-src" title={`Comparing working tree against merge-base of ${worktree.baseBranch}`}>
+                vs {worktree.baseBranch}
+              </span>
+            )}
+            {renderPrBadge(prResult, onOpenLink, canOpenLinks)}
+          </div>
+
+          {worktree.exists && (
+            <div className="wt-actions-row">
+              <button
+                type="button"
+                className="btn btn-xs"
+                disabled={isBusy}
+                onClick={() =>
+                  onGitAction({ worktreePath: worktree.worktreePath, action: 'fetch' })
+                }
+              >
+                Fetch
+              </button>
+              {diffMode === 'uncommitted' && worktree.files.length > 0 && (
+                <button
+                  type="button"
+                  className="btn btn-xs"
+                  disabled={isBusy}
+                  onClick={() =>
+                    onGitAction({
+                      worktreePath: worktree.worktreePath,
+                      action:
+                        worktree.stagedCount === worktree.files.length ? 'unstage_all' : 'stage_all',
+                    })
+                  }
+                >
+                  {worktree.stagedCount === worktree.files.length ? 'Unstage All' : 'Stage All'}
+                </button>
+              )}
+              {worktree.files.length > 0 && (
+                <button
+                  type="button"
+                  className={`btn btn-xs ${showCommit ? 'btn-active' : ''}`}
+                  disabled={isBusy}
+                  onClick={() => {
+                    setIncludeUnstaged(worktree.stagedCount === 0);
+                    setShowCommit((v) => !v);
+                  }}
+                >
+                  Commit
+                </button>
+              )}
+              <button
+                type="button"
+                className={`btn btn-xs ${worktree.ahead > 0 ? 'btn-primary' : ''}`}
+                disabled={isBusy}
+                onClick={() =>
+                  onGitAction({ worktreePath: worktree.worktreePath, action: 'push' })
+                }
+              >
+                Push{worktree.ahead > 0 ? ` (${worktree.ahead})` : ''}
+              </button>
+            </div>
+          )}
+        </div>
+
+        {worktree.lastCommit && (
+          <div className="muted" style={{ fontSize: '10.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+            {worktree.lastCommit.hash} · {worktree.lastCommit.subject} ({worktree.lastCommit.relativeTime})
+          </div>
+        )}
+      </div>
+
+      {showCommit && (
+        <form className="commit-drawer" onSubmit={handleCommitSubmit}>
+          <textarea
+            placeholder="Commit message…"
+            value={commitMsg}
+            onChange={(e) => setCommitMsg(e.target.value)}
+            autoFocus
+          />
+          <div className="commit-options">
+            <div className="commit-checks">
+              <label>
+                <input
+                  type="checkbox"
+                  checked={includeUnstaged}
+                  onChange={(e) => setIncludeUnstaged(e.target.checked)}
+                />
+                Include unstaged
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={amend}
+                  onChange={(e) => setAmend(e.target.checked)}
+                />
+                Amend
+              </label>
+            </div>
+            <div style={{ display: 'flex', gap: '6px' }}>
+              <button type="button" className="btn btn-xs" onClick={() => setShowCommit(false)}>
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="btn btn-primary btn-xs"
+                disabled={isBusy || (!amend && !commitMsg.trim())}
+              >
+                {isBusy ? 'Committing…' : amend ? 'Amend Commit' : 'Commit'}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
+
+      {!collapsed && (
+        <div>
+          {worktree.error && (
+            <div className="banner banner-error">{worktree.error}</div>
+          )}
+
+          {!worktree.error && worktree.files.length === 0 && (
+            <div className="muted" style={{ padding: '10px', fontSize: '11.5px' }}>
+              Working tree clean ({diffMode === 'branch' ? 'no branch diff' : 'no uncommitted changes'}).
+            </div>
+          )}
+
+          {diffMode === 'uncommitted' ? (
+            <>
+              {stagedFiles.length > 0 && (
+                <>
+                  <div className="file-group-label">Staged Changes ({stagedFiles.length})</div>
+                  {stagedFiles.map((f) => renderFileRow(f, true))}
+                </>
+              )}
+              {unstagedFiles.length > 0 && (
+                <>
+                  <div className="file-group-label">Changes ({unstagedFiles.length})</div>
+                  {unstagedFiles.map((f) => renderFileRow(f, false))}
+                </>
+              )}
+            </>
+          ) : (
+            worktree.files.map((f) => renderFileRow(f, false))
+          )}
+        </div>
+      )}
+    </section>
+  );
+};

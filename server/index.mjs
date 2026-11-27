@@ -1,0 +1,506 @@
+#!/usr/bin/env node
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import { existsSync, readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { z } from 'zod';
+import { cleanCandidatePath, discoverWorktreesForSession, listSessions } from './discovery.mjs';
+import { getFileDiff, getWorktreeStatus, resolveWorktreeInfo, runGitAction } from './git.mjs';
+import { getPrStatusForWorktrees } from './github.mjs';
+import {
+  addPinnedWorktree,
+  CONV_ID_RE,
+  defaultDataDir,
+  ensureDir,
+  loadState,
+  manageWorktreeVisibility,
+  updateUiPrefs,
+} from './storage.mjs';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const APP_URI = 'ui://monorepo-git/app.html';
+const APP_MIME = 'text/html;profile=mcp-app';
+const GIT_CONCURRENCY = 6;
+
+function parseCliArgs(argv) {
+  let dataDir = process.env.PLUGIN_DATA || defaultDataDir();
+  let htmlPath = process.env.MONOREPO_GIT_HTML || join(__dirname, '..', 'web', 'dist', 'app.html');
+
+  for (let i = 0; i < argv.length; i++) {
+    const arg = argv[i];
+    if (arg.startsWith('--data-dir=')) {
+      const val = arg.slice('--data-dir='.length).trim();
+      if (val) dataDir = val;
+    } else if (arg === '--data-dir' && argv[i + 1]) {
+      dataDir = argv[++i];
+    } else if (arg.startsWith('--html=')) {
+      const val = arg.slice('--html='.length).trim();
+      if (val) htmlPath = val;
+    } else if (arg === '--html' && argv[i + 1]) {
+      htmlPath = argv[++i];
+    }
+  }
+
+  return { dataDir, htmlPath };
+}
+
+async function mapConcurrent(items, limit, fn) {
+  const results = new Array(items.length);
+  let nextIdx = 0;
+
+  async function worker() {
+    while (nextIdx < items.length) {
+      const idx = nextIdx++;
+      results[idx] = await fn(items[idx], idx);
+    }
+  }
+
+  const count = Math.min(limit, Math.max(1, items.length));
+  await Promise.all(Array.from({ length: count }, () => worker()));
+  return results;
+}
+
+async function buildSessionOverview(dataDir, conversationId, diffMode, forceRescan = false) {
+  const state = loadState(dataDir);
+  const mode = diffMode === 'branch' || diffMode === 'uncommitted' ? diffMode : state.uiPrefs.diffMode;
+
+  const discovered = conversationId
+    ? await discoverWorktreesForSession(dataDir, conversationId, forceRescan)
+    : [];
+
+  const worktrees = await mapConcurrent(discovered, GIT_CONCURRENCY, (item) =>
+    getWorktreeStatus(item.worktreePath, mode, {
+      sources: item.sources,
+      touchedFiles: item.touchedFiles,
+    }),
+  );
+
+  let filesCount = 0;
+  let added = 0;
+  let deleted = 0;
+  let linkedWorktrees = 0;
+
+  for (const wt of worktrees) {
+    if (wt.isLinkedWorktree) linkedWorktrees++;
+    filesCount += wt.files.length;
+    added += wt.totalAdded || 0;
+    deleted += wt.totalDeleted || 0;
+  }
+
+  return {
+    conversationId: conversationId || '',
+    diffMode: mode,
+    worktrees,
+    totals: {
+      repos: worktrees.length,
+      linkedWorktrees,
+      files: filesCount,
+      added,
+      deleted,
+    },
+    prefs: state.uiPrefs,
+  };
+}
+
+function resolveDefaultSessionId(sessions) {
+  if (!Array.isArray(sessions) || sessions.length === 0) return '';
+  const running = sessions.find((s) => s.runState === 'RUN_STATE_RUNNING');
+  if (running) return running.id;
+  const withHooks = sessions.find((s) => s.hasHookEvents || s.pinnedCount > 0);
+  if (withHooks) return withHooks.id;
+  return sessions[0].id;
+}
+
+function formatOverviewText(overview) {
+  if (!overview.conversationId) {
+    return 'No Antigravity session detected yet. Open Monorepo Git in the side panel to select a session or add custom worktree paths.';
+  }
+  if (overview.worktrees.length === 0) {
+    return `Session ${overview.conversationId}: no Git worktrees discovered yet. Use register_worktrees or "+ Add Path" in the Monorepo Git panel to attach custom worktree directories.`;
+  }
+  const lines = [
+    `Session ${overview.conversationId} (${overview.diffMode} mode) — ${overview.totals.repos} repo(s), ${overview.totals.files} changed file(s), +${overview.totals.added} -${overview.totals.deleted}:`,
+  ];
+  for (const wt of overview.worktrees) {
+    const wtTag = wt.isLinkedWorktree ? ' [linked worktree]' : '';
+    const srcTag = wt.sources.length ? ` (${wt.sources.join(',')})` : '';
+    lines.push(
+      `- ${wt.repoName}${wtTag}${srcTag} | branch: ${wt.branch} | +${wt.totalAdded} -${wt.totalDeleted} | ${wt.files.length} file(s) | ${wt.worktreePath}`,
+    );
+  }
+  return lines.join('\n');
+}
+
+function loadAppHtml(htmlPath) {
+  if (!existsSync(htmlPath)) {
+    return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Monorepo Git UI bundle missing</h3><p>Expected HTML at: <code>${htmlPath}</code></p><p>Run <code>npm --prefix web run build</code> inside the plugin directory.</p></body></html>`;
+  }
+  return readFileSync(htmlPath, 'utf8');
+}
+
+function okResult(text, structuredContent) {
+  return {
+    content: [{ type: 'text', text }],
+    structuredContent,
+  };
+}
+
+const { dataDir, htmlPath } = parseCliArgs(process.argv.slice(2));
+ensureDir(dataDir);
+
+const server = new McpServer({
+  name: 'monorepo-git',
+  version: '1.0.0',
+});
+
+// UI resource served fresh on each open (limit: 10 MiB, mime: text/html;profile=mcp-app)
+server.registerResource(
+  'monorepo-git-app',
+  APP_URI,
+  {
+    title: 'Monorepo Git',
+    description: 'Interactive multi-repository & custom worktree Git/PR inspector',
+    mimeType: APP_MIME,
+    _meta: {
+      ui: {
+        prefersBorder: false,
+      },
+    },
+  },
+  async (uri) => ({
+    contents: [
+      {
+        uri: uri.href,
+        mimeType: APP_MIME,
+        text: loadAppHtml(htmlPath),
+        _meta: {
+          ui: {
+            prefersBorder: false,
+          },
+        },
+      },
+    ],
+  }),
+);
+
+// 1. Primary UI entrypoint tool (Model + App)
+server.registerTool(
+  'open_monorepo_git',
+  {
+    title: 'Monorepo Git',
+    description:
+      'Open the Monorepo Git side-panel viewer to inspect Git status, diffs, and GitHub PRs across all repositories and custom worktree paths touched in a session.',
+    inputSchema: {
+      conversation_id: z
+        .string()
+        .optional()
+        .describe('Antigravity conversation/session ID to inspect. Defaults to the latest active session.'),
+      worktrees: z
+        .array(z.string())
+        .optional()
+        .describe('Optional custom worktree paths to pin to this session before rendering.'),
+      diff_mode: z
+        .enum(['uncommitted', 'branch'])
+        .optional()
+        .describe('Diff comparison mode: uncommitted changes or branch diff against base.'),
+    },
+    _meta: {
+      ui: {
+        resourceUri: APP_URI,
+      },
+      'com.google.antigravity/ui': {
+        entrypoints: [{ type: 'aux_pane', title: 'Monorepo Git' }],
+      },
+    },
+  },
+  async (args = {}) => {
+    const sessions = await listSessions(dataDir, 35);
+    const requestedId =
+      typeof args?.conversation_id === 'string' && CONV_ID_RE.test(args.conversation_id.trim())
+        ? args.conversation_id.trim()
+        : '';
+    const targetConvId = requestedId || resolveDefaultSessionId(sessions);
+
+    if (targetConvId && Array.isArray(args?.worktrees)) {
+      for (const rawPath of args.worktrees) {
+        const cleaned = cleanCandidatePath(rawPath);
+        if (!cleaned) continue;
+        const info = await resolveWorktreeInfo(cleaned);
+        if (info) {
+          addPinnedWorktree(dataDir, targetConvId, info.worktreePath);
+        }
+      }
+    }
+
+    const overview = await buildSessionOverview(dataDir, targetConvId, args?.diff_mode, true);
+
+    // Keep trajectory Step payload safely below Antigravity's 1 MiB CallToolResult cap
+    const compactWorktrees = overview.worktrees.map((wt) => ({
+      ...wt,
+      files: wt.files.slice(0, 250),
+      filesTruncated: wt.files.length > 250,
+    }));
+    const compactOverview = { ...overview, worktrees: compactWorktrees };
+
+    return okResult(formatOverviewText(overview), {
+      sessions,
+      overview: compactOverview,
+    });
+  },
+);
+
+// 2. Register custom worktree paths from agent turns (Model + App)
+server.registerTool(
+  'register_worktrees',
+  {
+    title: 'Register Worktrees',
+    description:
+      'Pin one or more custom Git worktree or repository directory paths to an Antigravity session so Monorepo Git tracks them.',
+    inputSchema: {
+      paths: z
+        .array(z.string())
+        .min(1)
+        .describe('Absolute directory or file paths inside custom Git worktrees to pin.'),
+      conversation_id: z
+        .string()
+        .optional()
+        .describe('Target session ID. Defaults to the latest active session.'),
+    },
+    _meta: {
+      ui: {
+        visibility: ['model', 'app'],
+      },
+    },
+  },
+  async ({ paths, conversation_id }) => {
+    const sessions = await listSessions(dataDir, 20);
+    const targetConvId =
+      typeof conversation_id === 'string' && CONV_ID_RE.test(conversation_id.trim())
+        ? conversation_id.trim()
+        : resolveDefaultSessionId(sessions);
+
+    if (!targetConvId) {
+      throw new Error('Could not determine a target conversation_id to register worktrees.');
+    }
+
+    const registered = [];
+    const rejected = [];
+
+    for (const rawPath of paths) {
+      const cleaned = cleanCandidatePath(rawPath);
+      const info = cleaned ? await resolveWorktreeInfo(cleaned) : null;
+      if (!info) {
+        rejected.push(rawPath);
+        continue;
+      }
+      addPinnedWorktree(dataDir, targetConvId, info.worktreePath);
+      registered.push(info);
+    }
+
+    const lines = [];
+    if (registered.length > 0) {
+      lines.push(
+        `Registered ${registered.length} worktree(s) for session ${targetConvId}:\n` +
+          registered
+            .map((r) => `- ${r.repoName}${r.isLinkedWorktree ? ' [linked worktree]' : ''}: ${r.worktreePath}`)
+            .join('\n'),
+      );
+    }
+    if (rejected.length > 0) {
+      lines.push(`Ignored non-git or missing path(s): ${rejected.join(', ')}`);
+    }
+
+    return okResult(lines.join('\n\n') || 'No valid Git worktrees found.', {
+      conversationId: targetConvId,
+      registered,
+      rejected,
+    });
+  },
+);
+
+const APP_ONLY = { ui: { visibility: ['app'] } };
+
+// 3. App-only: list sessions
+server.registerTool(
+  'app_list_sessions',
+  {
+    title: 'List Sessions',
+    description: 'Internal app tool to list recent Antigravity sessions.',
+    inputSchema: {
+      limit: z.number().int().min(1).max(100).optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ limit } = {}) => {
+    const sessions = await listSessions(dataDir, limit ?? 40);
+    const state = loadState(dataDir);
+    return okResult(`Loaded ${sessions.length} session(s).`, {
+      sessions,
+      prefs: state.uiPrefs,
+    });
+  },
+);
+
+// 4. App-only: batched overview for one session
+server.registerTool(
+  'app_get_session_overview',
+  {
+    title: 'Get Session Overview',
+    description: 'Internal app tool to inspect all worktrees discovered for a session.',
+    inputSchema: {
+      conversationId: z.string(),
+      diffMode: z.enum(['uncommitted', 'branch']).optional(),
+      forceRescan: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ conversationId, diffMode, forceRescan }) => {
+    const overview = await buildSessionOverview(dataDir, conversationId, diffMode, Boolean(forceRescan));
+    return okResult(formatOverviewText(overview), { overview });
+  },
+);
+
+// 5. App-only: GitHub PR status
+server.registerTool(
+  'app_get_prs',
+  {
+    title: 'Get GitHub PR Status',
+    description: 'Internal app tool to fetch GitHub PR metadata via gh CLI.',
+    inputSchema: {
+      items: z.array(
+        z.object({
+          worktreePath: z.string(),
+          branch: z.string(),
+        }),
+      ),
+      forceRefresh: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ items, forceRefresh }) => {
+    const prs = await getPrStatusForWorktrees(items, Boolean(forceRefresh));
+    return okResult(`Checked PR status for ${items.length} worktree(s).`, { prs });
+  },
+);
+
+// 6. App-only: single file diff (on-demand)
+server.registerTool(
+  'app_get_file_diff',
+  {
+    title: 'Get File Diff',
+    description: 'Internal app tool to fetch unified diff for a single file.',
+    inputSchema: {
+      worktreePath: z.string(),
+      filePath: z.string(),
+      mode: z.enum(['uncommitted', 'branch']).optional(),
+      staged: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ worktreePath, filePath, mode, staged }) => {
+    const diff = await getFileDiff({
+      worktreePath,
+      filePath,
+      mode: mode ?? 'uncommitted',
+      staged: Boolean(staged),
+    });
+    return okResult(`Loaded diff for ${filePath}.`, { diff });
+  },
+);
+
+// 7. App-only: Git actions
+server.registerTool(
+  'app_git_action',
+  {
+    title: 'Run Git Action',
+    description: 'Internal app tool to stage, unstage, discard, commit, push, or fetch.',
+    inputSchema: {
+      worktreePath: z.string(),
+      action: z.enum([
+        'stage_file',
+        'unstage_file',
+        'stage_all',
+        'unstage_all',
+        'discard_file',
+        'commit',
+        'push',
+        'fetch',
+      ]),
+      filePath: z.string().optional(),
+      message: z.string().optional(),
+      includeUnstaged: z.boolean().optional(),
+      amend: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (params) => {
+    const result = await runGitAction(params);
+    return okResult(result.message, { result });
+  },
+);
+
+// 8. App-only: pin / unpin / ignore worktrees
+server.registerTool(
+  'app_manage_worktree',
+  {
+    title: 'Manage Worktrees',
+    description: 'Internal app tool to pin, unpin, or ignore worktree paths for a session.',
+    inputSchema: {
+      conversationId: z.string(),
+      action: z.enum(['add', 'unpin', 'ignore', 'unignore']),
+      path: z.string(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ conversationId, action, path }) => {
+    if (!CONV_ID_RE.test(conversationId)) {
+      throw new Error('Invalid conversationId');
+    }
+    const cleaned = cleanCandidatePath(path);
+    if (!cleaned) {
+      throw new Error(`Invalid path: ${path}. Provide an absolute path or ~/... path.`);
+    }
+
+    if (action === 'add') {
+      const info = await resolveWorktreeInfo(cleaned);
+      if (!info) {
+        throw new Error(`Directory is not inside a Git repository or worktree: ${cleaned}`);
+      }
+      addPinnedWorktree(dataDir, conversationId, info.worktreePath);
+      return okResult(`Pinned worktree ${info.worktreePath}`, {
+        resolvedPath: info.worktreePath,
+        repoName: info.repoName,
+        isLinkedWorktree: info.isLinkedWorktree,
+      });
+    }
+
+    manageWorktreeVisibility(dataDir, conversationId, cleaned, action);
+    return okResult(`Updated worktree visibility (${action}) for ${cleaned}`, {
+      resolvedPath: cleaned,
+    });
+  },
+);
+
+// 9. App-only: persist UI preferences
+server.registerTool(
+  'app_save_prefs',
+  {
+    title: 'Save UI Preferences',
+    description: 'Internal app tool to persist UI preferences in PLUGIN_DATA.',
+    inputSchema: {
+      diffMode: z.enum(['uncommitted', 'branch']).optional(),
+      diffLayout: z.enum(['stacked', 'split']).optional(),
+      followLatest: z.boolean().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async (patch) => {
+    const prefs = updateUiPrefs(dataDir, patch);
+    return okResult('Saved preferences.', { prefs });
+  },
+);
+
+const transport = new StdioServerTransport();
+await server.connect(transport);
+console.error(`[monorepo-git] MCP server started (dataDir=${dataDir})`);

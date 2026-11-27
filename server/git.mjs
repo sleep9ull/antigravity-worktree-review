@@ -1,0 +1,666 @@
+import { execFile } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
+const MAX_BUFFER = 10 * 1024 * 1024;
+const GIT_TIMEOUT_MS = 15000;
+const MAX_DIFF_BYTES = 200 * 1024;
+const MAX_UNTRACKED_COUNT_BYTES = 512 * 1024;
+
+export async function runGit(args, cwd) {
+  try {
+    const { stdout, stderr } = await execFileAsync('git', args, {
+      cwd,
+      maxBuffer: MAX_BUFFER,
+      timeout: GIT_TIMEOUT_MS,
+      encoding: 'utf8',
+    });
+    return { ok: true, stdout, stderr };
+  } catch (err) {
+    return {
+      ok: false,
+      stdout: typeof err?.stdout === 'string' ? err.stdout : '',
+      stderr: typeof err?.stderr === 'string' ? err.stderr : err?.message || String(err),
+      code: err?.code,
+    };
+  }
+}
+
+export async function resolveWorktreeInfo(dirPath) {
+  if (!dirPath || !existsSync(dirPath)) return null;
+  let realTarget;
+  try {
+    const st = statSync(dirPath);
+    realTarget = st.isDirectory() ? realpathSync(dirPath) : realpathSync(dirname(dirPath));
+  } catch {
+    return null;
+  }
+
+  const res = await runGit(['rev-parse', '--show-toplevel', '--git-dir', '--git-common-dir'], realTarget);
+  if (!res.ok) return null;
+
+  const lines = res.stdout.trim().split('\n');
+  if (lines.length < 3) return null;
+
+  try {
+    const worktreePath = realpathSync(lines[0].trim());
+    const gitDir = realpathSync(resolve(realTarget, lines[1].trim()));
+    const gitCommonDir = realpathSync(resolve(realTarget, lines[2].trim()));
+    const isLinkedWorktree = gitDir !== gitCommonDir;
+
+    let repoName = basename(worktreePath);
+    if (basename(gitCommonDir) === '.git') {
+      repoName = basename(dirname(gitCommonDir));
+    } else if (gitCommonDir) {
+      repoName = basename(gitCommonDir).replace(/\.git$/i, '') || repoName;
+    }
+
+    return {
+      worktreePath,
+      gitDir,
+      gitCommonDir,
+      isLinkedWorktree,
+      repoName,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function assertSafeRepoFile(worktreePath, filePath) {
+  if (!filePath || typeof filePath !== 'string' || filePath.includes('\0')) {
+    throw new Error('Invalid file path');
+  }
+  if (isAbsolute(filePath)) {
+    throw new Error('File path must be relative to worktree');
+  }
+  const rootReal = realpathSync(worktreePath);
+  const candidate = resolve(rootReal, filePath);
+  const rel = relative(rootReal, candidate);
+  if (!rel || rel.startsWith('..') || isAbsolute(rel)) {
+    throw new Error('Path escapes worktree root');
+  }
+  return { rootReal, candidate, relPath: rel.split(sep).join('/') };
+}
+
+async function hasHeadCommit(worktreePath) {
+  const res = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], worktreePath);
+  return res.ok;
+}
+
+export async function resolveBaseBranch(worktreePath) {
+  const hasHead = await hasHeadCommit(worktreePath);
+  if (!hasHead) return { baseBranch: null, mergeBase: null };
+
+  let baseBranch = null;
+  const originHead = await runGit(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], worktreePath);
+  if (originHead.ok && originHead.stdout.trim()) {
+    baseBranch = originHead.stdout.trim().replace(/^refs\/remotes\//, '');
+  } else {
+    const candidates = ['origin/main', 'origin/master', 'main', 'master', 'origin/develop', 'develop'];
+    for (const ref of candidates) {
+      const check = await runGit(['rev-parse', '--verify', '--quiet', ref], worktreePath);
+      if (check.ok) {
+        baseBranch = ref;
+        break;
+      }
+    }
+  }
+
+  if (!baseBranch) return { baseBranch: null, mergeBase: null };
+
+  const mb = await runGit(['merge-base', 'HEAD', baseBranch], worktreePath);
+  if (!mb.ok || !mb.stdout.trim()) {
+    return { baseBranch, mergeBase: null };
+  }
+  return { baseBranch, mergeBase: mb.stdout.trim() };
+}
+
+function parsePorcelainV2Z(raw) {
+  const tokens = raw.split('\0');
+  const branchInfo = {
+    head: '',
+    oid: '',
+    upstream: '',
+    ahead: 0,
+    behind: 0,
+  };
+  const entries = [];
+
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok) continue;
+
+    if (tok.startsWith('# ')) {
+      if (tok.startsWith('# branch.oid ')) {
+        branchInfo.oid = tok.slice('# branch.oid '.length).trim();
+      } else if (tok.startsWith('# branch.head ')) {
+        branchInfo.head = tok.slice('# branch.head '.length).trim();
+      } else if (tok.startsWith('# branch.upstream ')) {
+        branchInfo.upstream = tok.slice('# branch.upstream '.length).trim();
+      } else if (tok.startsWith('# branch.ab ')) {
+        const m = /\+(\d+)\s+-(\d+)/.exec(tok);
+        if (m) {
+          branchInfo.ahead = Number.parseInt(m[1], 10) || 0;
+          branchInfo.behind = Number.parseInt(m[2], 10) || 0;
+        }
+      }
+      continue;
+    }
+
+    const kind = tok[0];
+    if (kind === '1') {
+      const parts = tok.split(' ');
+      const xy = parts[1] || '..';
+      const path = parts.slice(8).join(' ');
+      entries.push({ kind: '1', xy, path, origPath: null });
+    } else if (kind === '2') {
+      const parts = tok.split(' ');
+      const xy = parts[1] || '..';
+      const path = parts.slice(9).join(' ');
+      const origPath = tokens[++i] || '';
+      entries.push({ kind: '2', xy, path, origPath });
+    } else if (kind === 'u') {
+      const parts = tok.split(' ');
+      const xy = parts[1] || 'UU';
+      const path = parts.slice(10).join(' ');
+      entries.push({ kind: 'u', xy, path, origPath: null });
+    } else if (kind === '?') {
+      const path = tok.slice(2);
+      entries.push({ kind: '?', xy: '??', path, origPath: null });
+    }
+  }
+
+  return { branchInfo, entries };
+}
+
+function parseNumstatZ(raw) {
+  const map = new Map();
+  if (!raw) return map;
+  const tokens = raw.split('\0');
+  for (let i = 0; i < tokens.length; i++) {
+    const tok = tokens[i];
+    if (!tok) continue;
+    const firstTab = tok.indexOf('\t');
+    if (firstTab === -1) continue;
+    const secondTab = tok.indexOf('\t', firstTab + 1);
+    if (secondTab === -1) continue;
+
+    const addStr = tok.slice(0, firstTab);
+    const delStr = tok.slice(firstTab + 1, secondTab);
+    let path = tok.slice(secondTab + 1);
+
+    const isBinary = addStr === '-' || delStr === '-';
+    const added = isBinary ? 0 : Number.parseInt(addStr, 10) || 0;
+    const deleted = isBinary ? 0 : Number.parseInt(delStr, 10) || 0;
+
+    // In `git diff --numstat -z`, renames emit `<add>\t<del>\t\0<origPath>\0<newPath>\0`
+    if (path === '' && i + 2 < tokens.length) {
+      i++; // origPath
+      path = tokens[++i] || '';
+    }
+    if (path) {
+      map.set(path, { added, deleted, isBinary });
+    }
+  }
+  return map;
+}
+
+function parseNameStatusZ(raw) {
+  const entries = [];
+  if (!raw) return entries;
+  const tokens = raw.split('\0');
+  for (let i = 0; i < tokens.length; i++) {
+    const status = tokens[i];
+    if (!status) continue;
+    const code = status[0];
+    if (code === 'R' || code === 'C') {
+      const origPath = tokens[++i] || '';
+      const path = tokens[++i] || '';
+      if (path) {
+        entries.push({ status: code, path, origPath });
+      }
+    } else {
+      const path = tokens[++i] || '';
+      if (path) {
+        entries.push({ status: code, path, origPath: null });
+      }
+    }
+  }
+  return entries;
+}
+
+function countUntrackedLines(worktreePath, relPath) {
+  try {
+    const fullPath = join(worktreePath, relPath);
+    const st = statSync(fullPath);
+    if (!st.isFile()) return { added: 0, isBinary: false };
+    if (st.size === 0) return { added: 0, isBinary: false };
+    if (st.size > MAX_UNTRACKED_COUNT_BYTES) return { added: 0, isBinary: false };
+    const buf = readFileSync(fullPath);
+    if (buf.includes(0)) return { added: 0, isBinary: true };
+    let lines = 1;
+    for (let i = 0; i < buf.length; i++) {
+      if (buf[i] === 10 && i < buf.length - 1) lines++;
+    }
+    return { added: lines, isBinary: false };
+  } catch {
+    return { added: 0, isBinary: false };
+  }
+}
+
+function mapStatusChar(ch) {
+  if (ch === 'M' || ch === 'A' || ch === 'D' || ch === 'R' || ch === 'C' || ch === 'U') {
+    return ch;
+  }
+  return 'M';
+}
+
+export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', meta = {}) {
+  const info = await resolveWorktreeInfo(worktreePath);
+  if (!info) {
+    return {
+      worktreePath,
+      repoName: basename(worktreePath) || worktreePath,
+      isLinkedWorktree: false,
+      exists: false,
+      error: 'Directory is no longer a valid Git worktree',
+      branch: '',
+      headOid: '',
+      upstream: '',
+      ahead: 0,
+      behind: 0,
+      lastCommit: null,
+      baseBranch: null,
+      mergeBase: null,
+      branchFallback: false,
+      totalAdded: 0,
+      totalDeleted: 0,
+      stagedCount: 0,
+      unstagedCount: 0,
+      untrackedCount: 0,
+      files: [],
+      sources: meta.sources || [],
+      touchedFiles: meta.touchedFiles || [],
+    };
+  }
+
+  const [statusRes, unstagedStatRes, stagedStatRes, logRes] = await Promise.all([
+    runGit(['status', '--porcelain=v2', '--branch', '-uall', '-z'], info.worktreePath),
+    runGit(['diff', '--numstat', '-z'], info.worktreePath),
+    runGit(['diff', '--cached', '--numstat', '-z'], info.worktreePath),
+    runGit(['log', '-1', '--format=%h%x1f%s%x1f%cr'], info.worktreePath),
+  ]);
+
+  const { branchInfo, entries } = statusRes.ok
+    ? parsePorcelainV2Z(statusRes.stdout)
+    : { branchInfo: { head: '', oid: '', upstream: '', ahead: 0, behind: 0 }, entries: [] };
+
+  const unstagedStat = unstagedStatRes.ok ? parseNumstatZ(unstagedStatRes.stdout) : new Map();
+  const stagedStat = stagedStatRes.ok ? parseNumstatZ(stagedStatRes.stdout) : new Map();
+
+  let lastCommit = null;
+  if (logRes.ok && logRes.stdout.trim()) {
+    const [hash, subject, relativeTime] = logRes.stdout.trim().split('\x1f');
+    if (hash) {
+      lastCommit = { hash, subject: subject || '', relativeTime: relativeTime || '' };
+    }
+  }
+
+  const touchedSet = new Set(meta.touchedFiles || []);
+  let baseBranch = null;
+  let mergeBase = null;
+  let branchFallback = false;
+  let files = [];
+
+  if (diffMode === 'branch') {
+    const baseInfo = await resolveBaseBranch(info.worktreePath);
+    baseBranch = baseInfo.baseBranch;
+    mergeBase = baseInfo.mergeBase;
+
+    if (mergeBase) {
+      const [nsRes, numRes] = await Promise.all([
+        runGit(['diff', '--name-status', '-z', mergeBase], info.worktreePath),
+        runGit(['diff', '--numstat', '-z', mergeBase], info.worktreePath),
+      ]);
+      const branchEntries = nsRes.ok ? parseNameStatusZ(nsRes.stdout) : [];
+      const branchStats = numRes.ok ? parseNumstatZ(numRes.stdout) : new Map();
+
+      const seen = new Set();
+      for (const be of branchEntries) {
+        seen.add(be.path);
+        const st = branchStats.get(be.path) || { added: 0, deleted: 0, isBinary: false };
+        files.push({
+          path: be.path,
+          origPath: be.origPath,
+          status: mapStatusChar(be.status),
+          staged: false,
+          unstaged: true,
+          untracked: false,
+          conflicted: false,
+          added: st.added,
+          deleted: st.deleted,
+          isBinary: st.isBinary,
+          touchedInSession: touchedSet.has(be.path),
+        });
+      }
+
+      for (const e of entries) {
+        if (e.kind === '?' && !seen.has(e.path)) {
+          const cnt = countUntrackedLines(info.worktreePath, e.path);
+          files.push({
+            path: e.path,
+            origPath: null,
+            status: 'U',
+            staged: false,
+            unstaged: false,
+            untracked: true,
+            conflicted: false,
+            added: cnt.added,
+            deleted: 0,
+            isBinary: cnt.isBinary,
+            touchedInSession: touchedSet.has(e.path),
+          });
+        }
+      }
+    } else {
+      branchFallback = true;
+    }
+  }
+
+  if (diffMode !== 'branch' || branchFallback) {
+    for (const e of entries) {
+      if (e.kind === '?') {
+        const cnt = countUntrackedLines(info.worktreePath, e.path);
+        files.push({
+          path: e.path,
+          origPath: null,
+          status: 'U',
+          staged: false,
+          unstaged: false,
+          untracked: true,
+          conflicted: false,
+          added: cnt.added,
+          deleted: 0,
+          isBinary: cnt.isBinary,
+          touchedInSession: touchedSet.has(e.path),
+        });
+        continue;
+      }
+
+      const x = e.xy[0] || '.';
+      const y = e.xy[1] || '.';
+      const isConflicted = e.kind === 'u';
+      const isStaged = !isConflicted && x !== '.' && x !== ' ';
+      const isUnstaged = !isConflicted && y !== '.' && y !== ' ';
+
+      const stStat = isStaged ? stagedStat.get(e.path) : null;
+      const unStat = isUnstaged ? unstagedStat.get(e.path) : null;
+      const added = (stStat?.added || 0) + (unStat?.added || 0);
+      const deleted = (stStat?.deleted || 0) + (unStat?.deleted || 0);
+      const isBinary = Boolean(stStat?.isBinary || unStat?.isBinary);
+
+      let status = 'M';
+      if (isConflicted) status = 'C';
+      else if (isStaged && x !== '.') status = mapStatusChar(x);
+      else if (isUnstaged && y !== '.') status = mapStatusChar(y);
+
+      files.push({
+        path: e.path,
+        origPath: e.origPath,
+        status,
+        staged: isStaged,
+        unstaged: isUnstaged,
+        untracked: false,
+        conflicted: isConflicted,
+        added,
+        deleted,
+        isBinary,
+        stagedAdded: stStat?.added || 0,
+        stagedDeleted: stStat?.deleted || 0,
+        unstagedAdded: unStat?.added || 0,
+        unstagedDeleted: unStat?.deleted || 0,
+        touchedInSession: touchedSet.has(e.path),
+      });
+    }
+  }
+
+  files.sort((a, b) => {
+    if (a.touchedInSession !== b.touchedInSession) return a.touchedInSession ? -1 : 1;
+    return a.path.localeCompare(b.path);
+  });
+
+  let totalAdded = 0;
+  let totalDeleted = 0;
+  let stagedCount = 0;
+  let unstagedCount = 0;
+  let untrackedCount = 0;
+
+  for (const f of files) {
+    totalAdded += f.added || 0;
+    totalDeleted += f.deleted || 0;
+    if (f.staged) stagedCount++;
+    if (f.unstaged) unstagedCount++;
+    if (f.untracked) untrackedCount++;
+  }
+
+  return {
+    worktreePath: info.worktreePath,
+    repoName: info.repoName,
+    isLinkedWorktree: info.isLinkedWorktree,
+    exists: true,
+    error: null,
+    branch: branchInfo.head || '(unknown)',
+    headOid: branchInfo.oid || '',
+    upstream: branchInfo.upstream || '',
+    ahead: branchInfo.ahead,
+    behind: branchInfo.behind,
+    lastCommit,
+    baseBranch,
+    mergeBase,
+    branchFallback,
+    totalAdded,
+    totalDeleted,
+    stagedCount,
+    unstagedCount,
+    untrackedCount,
+    files,
+    sources: meta.sources || [],
+    touchedFiles: meta.touchedFiles || [],
+  };
+}
+
+function buildUntrackedPatch(fullPath, relPath) {
+  const st = statSync(fullPath);
+  if (!st.isFile()) {
+    return { patch: '', isBinary: false, truncated: false, lineCount: 0 };
+  }
+  const readSize = Math.min(st.size, MAX_DIFF_BYTES);
+  const buf = readFileSync(fullPath);
+  const slice = buf.subarray(0, readSize);
+  if (slice.includes(0)) {
+    return {
+      patch: `diff --git a/${relPath} b/${relPath}\nnew file mode 100644\nBinary file (${st.size} bytes)\n`,
+      isBinary: true,
+      truncated: false,
+      lineCount: 0,
+    };
+  }
+  const text = slice.toString('utf8');
+  const lines = text.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') {
+    lines.pop();
+  }
+  const header = [
+    `diff --git a/${relPath} b/${relPath}`,
+    'new file mode 100644',
+    '--- /dev/null',
+    `+++ b/${relPath}`,
+    `@@ -0,0 +1,${lines.length} @@`,
+  ];
+  const body = lines.map((l) => `+${l}`);
+  return {
+    patch: [...header, ...body].join('\n'),
+    isBinary: false,
+    truncated: st.size > MAX_DIFF_BYTES,
+    lineCount: lines.length,
+  };
+}
+
+export async function getFileDiff({ worktreePath, filePath, mode = 'uncommitted', staged = false }) {
+  const { rootReal, candidate, relPath } = assertSafeRepoFile(worktreePath, filePath);
+
+  // Check if file is untracked
+  const lsRes = await runGit(['ls-files', '--error-unmatch', '--', relPath], rootReal);
+  const isUntracked = !lsRes.ok;
+
+  if (isUntracked && existsSync(candidate)) {
+    const out = buildUntrackedPatch(candidate, relPath);
+    return {
+      ...out,
+      absolutePath: candidate,
+    };
+  }
+
+  let args;
+  if (mode === 'branch') {
+    const { mergeBase } = await resolveBaseBranch(rootReal);
+    if (mergeBase) {
+      args = ['diff', '-U3', '--no-ext-diff', mergeBase, '--', relPath];
+    } else {
+      args = ['diff', '-U3', '--no-ext-diff', '--', relPath];
+    }
+  } else if (staged) {
+    args = ['diff', '--cached', '-U3', '--no-ext-diff', '--', relPath];
+  } else {
+    args = ['diff', '-U3', '--no-ext-diff', '--', relPath];
+  }
+
+  const diffRes = await runGit(args, rootReal);
+  let patch = diffRes.ok ? diffRes.stdout : '';
+
+  // If uncommitted mode requested unstaged diff but file only has staged changes, fallback cleanly
+  if (mode === 'uncommitted' && !staged && !patch.trim()) {
+    const cachedRes = await runGit(['diff', '--cached', '-U3', '--no-ext-diff', '--', relPath], rootReal);
+    if (cachedRes.ok && cachedRes.stdout.trim()) {
+      patch = cachedRes.stdout;
+    }
+  }
+
+  let truncated = false;
+  if (Buffer.byteLength(patch, 'utf8') > MAX_DIFF_BYTES) {
+    patch = patch.slice(0, MAX_DIFF_BYTES) + '\n... (diff truncated at 200 KB) ...\n';
+    truncated = true;
+  }
+
+  const isBinary = /Binary files .* differ|GIT binary patch/.test(patch);
+  return {
+    patch,
+    isBinary,
+    truncated,
+    absolutePath: candidate,
+    lineCount: patch ? patch.split('\n').length : 0,
+  };
+}
+
+export async function runGitAction({
+  worktreePath,
+  action,
+  filePath,
+  message,
+  includeUnstaged = false,
+  amend = false,
+}) {
+  const info = await resolveWorktreeInfo(worktreePath);
+  if (!info) {
+    throw new Error(`Not a valid git worktree: ${worktreePath}`);
+  }
+  const root = info.worktreePath;
+
+  switch (action) {
+    case 'stage_file': {
+      const { relPath } = assertSafeRepoFile(root, filePath);
+      const res = await runGit(['add', '--', relPath], root);
+      if (!res.ok) throw new Error(res.stderr || 'git add failed');
+      return { ok: true, message: `Staged ${relPath}` };
+    }
+    case 'unstage_file': {
+      const { relPath } = assertSafeRepoFile(root, filePath);
+      const hasHead = await hasHeadCommit(root);
+      const res = hasHead
+        ? await runGit(['reset', 'HEAD', '--', relPath], root)
+        : await runGit(['rm', '--cached', '--', relPath], root);
+      if (!res.ok) throw new Error(res.stderr || 'git unstage failed');
+      return { ok: true, message: `Unstaged ${relPath}` };
+    }
+    case 'stage_all': {
+      const res = await runGit(['add', '-A'], root);
+      if (!res.ok) throw new Error(res.stderr || 'git add -A failed');
+      return { ok: true, message: 'Staged all changes' };
+    }
+    case 'unstage_all': {
+      const hasHead = await hasHeadCommit(root);
+      const res = hasHead
+        ? await runGit(['reset', 'HEAD'], root)
+        : await runGit(['rm', '-r', '--cached', '.'], root);
+      if (!res.ok) throw new Error(res.stderr || 'git unstage all failed');
+      return { ok: true, message: 'Unstaged all changes' };
+    }
+    case 'discard_file': {
+      const { candidate, relPath } = assertSafeRepoFile(root, filePath);
+      const tracked = await runGit(['ls-files', '--error-unmatch', '--', relPath], root);
+      if (!tracked.ok) {
+        if (existsSync(candidate)) {
+          unlinkSync(candidate);
+          return { ok: true, message: `Deleted untracked file ${relPath}` };
+        }
+        throw new Error(`File not found: ${relPath}`);
+      }
+      const res = await runGit(['checkout', '--', relPath], root);
+      if (!res.ok) throw new Error(res.stderr || 'git checkout failed');
+      return { ok: true, message: `Discarded unstaged changes in ${relPath}` };
+    }
+    case 'commit': {
+      if (includeUnstaged) {
+        const addRes = await runGit(['add', '-A'], root);
+        if (!addRes.ok) throw new Error(addRes.stderr || 'git add -A failed');
+      }
+      const msg = typeof message === 'string' ? message.trim() : '';
+      let args;
+      if (amend) {
+        args = msg ? ['commit', '--amend', '-m', msg] : ['commit', '--amend', '--no-edit'];
+      } else {
+        if (!msg) throw new Error('Commit message is required');
+        args = ['commit', '-m', msg];
+      }
+      const res = await runGit(args, root);
+      if (!res.ok) throw new Error(res.stderr || res.stdout || 'git commit failed');
+      return { ok: true, message: res.stdout.trim() || 'Committed successfully' };
+    }
+    case 'push': {
+      const up = await runGit(['rev-parse', '--abbrev-ref', '--symbolic-full-name', '@{u}'], root);
+      if (up.ok && up.stdout.trim()) {
+        const res = await runGit(['push'], root);
+        if (!res.ok) throw new Error(res.stderr || 'git push failed');
+        return { ok: true, message: res.stderr.trim() || res.stdout.trim() || 'Pushed to upstream' };
+      }
+      const br = await runGit(['rev-parse', '--abbrev-ref', 'HEAD'], root);
+      const branch = br.ok ? br.stdout.trim() : '';
+      if (!branch || branch === 'HEAD') {
+        throw new Error('Cannot push detached HEAD without upstream');
+      }
+      const res = await runGit(['push', '-u', 'origin', branch], root);
+      if (!res.ok) throw new Error(res.stderr || 'git push -u origin failed');
+      return { ok: true, message: res.stderr.trim() || res.stdout.trim() || `Pushed ${branch} to origin` };
+    }
+    case 'fetch': {
+      const res = await runGit(['fetch', '--prune'], root);
+      if (!res.ok) throw new Error(res.stderr || 'git fetch failed');
+      return { ok: true, message: res.stderr.trim() || 'Fetched remote updates' };
+    }
+    default:
+      throw new Error(`Unknown git action: ${action}`);
+  }
+}

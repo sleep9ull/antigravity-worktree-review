@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const PLUGIN_ROOT = join(__dirname, '..');
+const HTML_PATH = join(PLUGIN_ROOT, 'web', 'dist', 'app.html');
+const HOOK_SCRIPT = join(PLUGIN_ROOT, 'scripts', 'track-hook.mjs');
+const SERVER_SCRIPT = join(PLUGIN_ROOT, 'server', 'index.mjs');
+
+function git(cwd, args) {
+  return execFileSync('git', args, {
+    cwd,
+    encoding: 'utf8',
+    env: {
+      ...process.env,
+      GIT_AUTHOR_NAME: 'Test User',
+      GIT_AUTHOR_EMAIL: 'test@example.com',
+      GIT_COMMITTER_NAME: 'Test User',
+      GIT_COMMITTER_EMAIL: 'test@example.com',
+    },
+  }).trim();
+}
+
+async function run() {
+  const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'monorepo-git-test-')));
+  const dataDir = join(tmpRoot, 'plugin-data');
+  const appDataDir = join(tmpRoot, 'app-data');
+  const repoA = join(tmpRoot, 'repos', 'repo-a');
+  const repoBMain = join(tmpRoot, 'repos', 'repo-b');
+  const repoBCustomWt = join(tmpRoot, 'custom-wt-zone', 'wt-feature-b');
+  const convId = '11111111-2222-3333-4444-555555555555';
+
+  let client;
+  try {
+    // 1. Verify built HTML bundle
+    assert.ok(existsSync(HTML_PATH), `Built HTML missing at ${HTML_PATH}`);
+    const htmlContent = readFileSync(HTML_PATH, 'utf8');
+    const htmlBytes = Buffer.byteLength(htmlContent, 'utf8');
+    assert.ok(htmlBytes > 1000 && htmlBytes < 10 * 1024 * 1024, `Unexpected HTML size: ${htmlBytes}`);
+    assert.ok(!/<script[^>]+src=["']https?:/i.test(htmlContent), 'HTML must not contain external script src');
+    assert.ok(!/<link[^>]+href=["']https?:/i.test(htmlContent), 'HTML must not contain external link href');
+    console.log(`[ok] web/dist/app.html verified (${(htmlBytes / 1024).toFixed(1)} KB, zero external CDN refs)`);
+
+    // 2. Setup real multi-repo + non-standard linked worktree fixture
+    mkdirSync(repoA, { recursive: true });
+    git(repoA, ['init', '-b', 'main']);
+    writeFileSync(join(repoA, 'README.md'), '# Repo A\nline 2\n');
+    writeFileSync(join(repoA, 'app.ts'), 'export const a = 1;\n');
+    git(repoA, ['add', '-A']);
+    git(repoA, ['commit', '-m', 'init repo-a']);
+    git(repoA, ['checkout', '-b', 'feat/multi']);
+    writeFileSync(join(repoA, 'committed-on-branch.ts'), 'export const branchOnly = true;\n');
+    git(repoA, ['add', 'committed-on-branch.ts']);
+    git(repoA, ['commit', '-m', 'branch commit']);
+    // Staged + unstaged + untracked UTF-8/space filename
+    writeFileSync(join(repoA, 'app.ts'), 'export const a = 2;\nexport const b = 3;\n');
+    git(repoA, ['add', 'app.ts']);
+    writeFileSync(join(repoA, 'app.ts'), 'export const a = 2;\nexport const b = 4;\n');
+    writeFileSync(join(repoA, '测试 文件.txt'), 'hello\nworld\n');
+
+    mkdirSync(repoBMain, { recursive: true });
+    git(repoBMain, ['init', '-b', 'main']);
+    writeFileSync(join(repoBMain, 'index.js'), 'console.log("b");\n');
+    git(repoBMain, ['add', '-A']);
+    git(repoBMain, ['commit', '-m', 'init repo-b']);
+    mkdirSync(dirname(repoBCustomWt), { recursive: true });
+    git(repoBMain, ['worktree', 'add', '-b', 'wt-custom', repoBCustomWt]);
+    writeFileSync(join(repoBCustomWt, 'index.js'), 'console.log("b modified in custom wt");\nconsole.log("extra");\n');
+    writeFileSync(join(repoBCustomWt, 'new-in-wt.ts'), 'export const x = 42;\n');
+
+    // 3. Test track-hook.mjs stdin/stdout contract & speed
+    const hookPayload1 = {
+      conversationId: convId,
+      hookEventName: 'SessionStart',
+      workspacePaths: [repoA],
+      cwd: repoA,
+    };
+    const t0 = Date.now();
+    const out1 = execFileSync('node', [HOOK_SCRIPT], {
+      input: JSON.stringify(hookPayload1),
+      encoding: 'utf8',
+      env: { ...process.env, PLUGIN_DATA: dataDir, ANTIGRAVITY_APP_DATA_DIR: appDataDir },
+    });
+    assert.equal(out1.trim(), '{}');
+
+    const hookPayload2 = {
+      conversationId: convId,
+      hookEventName: 'PostToolUse',
+      cwd: repoA,
+      toolCall: {
+        id: 'tc_1',
+        name: 'edit_file',
+        args: { Path: join(repoA, 'app.ts') },
+      },
+    };
+    const out2 = execFileSync('node', [HOOK_SCRIPT], {
+      input: JSON.stringify(hookPayload2),
+      encoding: 'utf8',
+      env: { ...process.env, PLUGIN_DATA: dataDir, ANTIGRAVITY_APP_DATA_DIR: appDataDir },
+    });
+    assert.equal(out2.trim(), '{}');
+    const hookElapsed = Date.now() - t0;
+    assert.ok(existsSync(join(dataDir, 'hooks', `${convId}.jsonl`)), 'Hook JSONL was not created');
+    console.log(`[ok] track-hook.mjs verified (2 invocations in ${hookElapsed}ms)`);
+
+    // 4. Create transcript.jsonl with Antigravity's double-JSON-encoded args pointing to repoBCustomWt
+    const logsDir = join(appDataDir, 'brain', convId, '.system_generated', 'logs');
+    mkdirSync(logsDir, { recursive: true });
+    const transcriptLines = [
+      JSON.stringify({
+        step_index: 0,
+        type: 'USER_INPUT',
+        source: 'USER_EXPLICIT',
+        content: `<USER_REQUEST>\nPlease check ${repoBCustomWt} and ${repoA}\n</USER_REQUEST>`,
+      }),
+      JSON.stringify({
+        step_index: 1,
+        type: 'PLANNER_RESPONSE',
+        source: 'MODEL',
+        tool_calls: [
+          {
+            name: 'write_file',
+            args: {
+              Path: JSON.stringify(join(repoBCustomWt, 'new-in-wt.ts')),
+            },
+          },
+          {
+            name: 'run_command',
+            args: {
+              CommandLine: JSON.stringify(`git -C "${repoBCustomWt}" status`),
+            },
+          },
+        ],
+      }),
+    ];
+    writeFileSync(join(logsDir, 'transcript.jsonl'), transcriptLines.join('\n') + '\n', 'utf8');
+
+    // 5. Connect real MCP Client over stdio to server/index.mjs
+    const transport = new StdioClientTransport({
+      command: 'node',
+      args: [SERVER_SCRIPT, `--data-dir=${dataDir}`, `--html=${HTML_PATH}`],
+      env: {
+        ...process.env,
+        PLUGIN_DATA: dataDir,
+        ANTIGRAVITY_APP_DATA_DIR: appDataDir,
+        ANTIGRAVITY_LS_ADDRESS: '',
+        ANTIGRAVITY_CSRF_TOKEN: '',
+      },
+    });
+    client = new Client({ name: 'test-client', version: '1.0.0' }, { capabilities: {} });
+    await client.connect(transport);
+
+    const caps = client.getServerCapabilities();
+    assert.ok(caps?.tools, 'Server must advertise tools capability');
+    assert.ok(caps?.resources, 'Server must advertise resources capability');
+
+    const toolsRes = await client.listTools();
+    const openTool = toolsRes.tools.find((t) => t.name === 'open_monorepo_git');
+    assert.ok(openTool, 'open_monorepo_git missing from tools/list');
+    assert.equal(openTool._meta?.ui?.resourceUri, 'ui://monorepo-git/app.html');
+    assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.type, 'aux_pane');
+    const appOverviewTool = toolsRes.tools.find((t) => t.name === 'app_get_session_overview');
+    assert.deepEqual(appOverviewTool?._meta?.ui?.visibility, ['app']);
+    console.log(`[ok] MCP tools/list metadata verified (${toolsRes.tools.length} tools)`);
+
+    const resRead = await client.readResource({ uri: 'ui://monorepo-git/app.html' });
+    assert.equal(resRead.contents[0].mimeType, 'text/html;profile=mcp-app');
+    assert.ok(resRead.contents[0].text.includes('<!doctype html>') || resRead.contents[0].text.includes('<html'));
+    console.log('[ok] MCP resources/read ui://monorepo-git/app.html verified');
+
+    // Manual launch with empty {}
+    const emptyLaunch = await client.callTool({ name: 'open_monorepo_git', arguments: {} });
+    assert.ok(!emptyLaunch.isError, 'open_monorepo_git({}) must succeed');
+    assert.ok(emptyLaunch.structuredContent?.overview?.worktrees?.length >= 2, 'Expected >=2 worktrees on auto-selected session');
+
+    // Explicit session inspection (uncommitted)
+    const ovRes = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'uncommitted', forceRescan: true },
+    });
+    const ov = ovRes.structuredContent.overview;
+    assert.equal(ov.totals.repos, 2, `Expected 2 worktrees, got ${ov.totals.repos}`);
+    const wtA = ov.worktrees.find((w) => w.worktreePath === repoA);
+    const wtB = ov.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    assert.ok(wtA && wtB, 'Both repo-a and custom linked worktree must be discovered');
+    assert.equal(wtA.isLinkedWorktree, false);
+    assert.equal(wtB.isLinkedWorktree, true);
+    assert.equal(wtB.repoName, 'repo-b');
+    assert.ok(wtA.files.some((f) => f.path === '测试 文件.txt'), 'UTF-8 filename with space must parse cleanly');
+    assert.ok(wtB.touchedFiles.includes('new-in-wt.ts'), 'Double-encoded transcript args must detect touchedFiles');
+    console.log(`[ok] Worktree discovery & git status verified (+${ov.totals.added} -${ov.totals.deleted} across ${ov.totals.repos} repos)`);
+
+    // Branch diff mode
+    const branchOvRes = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'branch' },
+    });
+    const branchWtA = branchOvRes.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoA);
+    assert.ok(
+      branchWtA.files.some((f) => f.path === 'committed-on-branch.ts'),
+      'Branch diff mode must include committed-on-branch.ts vs main',
+    );
+    console.log('[ok] Branch diff mode verified');
+
+    // Diff retrieval (modified + untracked)
+    const diffMod = await client.callTool({
+      name: 'app_get_file_diff',
+      arguments: { worktreePath: repoBCustomWt, filePath: 'index.js', mode: 'uncommitted', staged: false },
+    });
+    assert.ok(diffMod.structuredContent.diff.patch.includes('+console.log("extra");'));
+    const diffUntracked = await client.callTool({
+      name: 'app_get_file_diff',
+      arguments: { worktreePath: repoBCustomWt, filePath: 'new-in-wt.ts', mode: 'uncommitted', staged: false },
+    });
+    assert.ok(diffUntracked.structuredContent.diff.patch.includes('+export const x = 42;'));
+    console.log('[ok] File diff retrieval (modified + untracked) verified');
+
+    // Git actions: stage_all + commit
+    const stageRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'stage_all' },
+    });
+    assert.ok(!stageRes.isError);
+    const commitRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'commit', message: 'test commit in custom worktree' },
+    });
+    assert.ok(!commitRes.isError);
+    const postCommitOv = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'uncommitted' },
+    });
+    const postWtB = postCommitOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    assert.equal(postWtB.files.length, 0, 'Custom worktree should be clean after commit');
+    assert.equal(postWtB.lastCommit?.subject, 'test commit in custom worktree');
+    console.log('[ok] Git actions (stage_all + commit) verified');
+
+    // Ignore / pin / prefs management
+    await client.callTool({
+      name: 'app_manage_worktree',
+      arguments: { conversationId: convId, action: 'ignore', path: repoBCustomWt },
+    });
+    const afterIgnore = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId },
+    });
+    assert.equal(afterIgnore.structuredContent.overview.totals.repos, 1);
+
+    await client.callTool({
+      name: 'app_manage_worktree',
+      arguments: { conversationId: convId, action: 'add', path: repoBCustomWt },
+    });
+    const afterPin = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId },
+    });
+    assert.equal(afterPin.structuredContent.overview.totals.repos, 2);
+
+    const prefsRes = await client.callTool({
+      name: 'app_save_prefs',
+      arguments: { diffLayout: 'split', followLatest: false },
+    });
+    assert.equal(prefsRes.structuredContent.prefs.diffLayout, 'split');
+    assert.equal(prefsRes.structuredContent.prefs.followLatest, false);
+    console.log('[ok] Worktree pin/ignore & preference persistence verified');
+
+    console.log('\nALL INTEGRATION TESTS PASSED');
+  } finally {
+    if (client) {
+      await client.close().catch(() => {});
+    }
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
+}
+
+run().catch((err) => {
+  console.error('INTEGRATION TEST FAILED:', err);
+  process.exit(1);
+});
