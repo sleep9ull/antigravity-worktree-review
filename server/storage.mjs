@@ -11,7 +11,7 @@ export const DEFAULT_UI_PREFS = {
 export const CONV_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
 
 export function defaultDataDir() {
-  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'monorepo-git');
+  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'multi-git');
 }
 
 export function ensureDir(dirPath) {
@@ -39,7 +39,7 @@ export function loadState(dataDir) {
       },
     };
   } catch (err) {
-    console.error('[monorepo-git] Failed to read state.json:', err?.message || err);
+    console.error('[multi-git] Failed to read state.json:', err?.message || err);
     return empty;
   }
 }

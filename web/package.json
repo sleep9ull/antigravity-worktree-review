@@ -1,5 +1,5 @@
 {
-  "name": "monorepo-git-web",
+  "name": "multi-git-web",
   "version": "1.0.0",
   "private": true,
   "type": "module",

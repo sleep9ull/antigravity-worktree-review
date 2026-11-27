@@ -282,7 +282,7 @@ function parseTranscriptEntries(transcriptPath, forceRescan = false) {
       }
     }
   } catch (err) {
-    console.error('[monorepo-git] Failed to parse transcript:', err?.message || err);
+    console.error('[multi-git] Failed to parse transcript:', err?.message || err);
   }
 
   if (transcriptCache.size > 50) {

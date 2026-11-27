@@ -9,7 +9,7 @@ function resolveDataDir() {
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim()) {
     return process.env.PLUGIN_DATA.trim();
   }
-  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'monorepo-git');
+  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'multi-git');
 }
 
 function cleanPathToken(raw) {

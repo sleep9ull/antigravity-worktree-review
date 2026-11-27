@@ -28,7 +28,7 @@ function git(cwd, args) {
 }
 
 async function run() {
-  const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'monorepo-git-test-')));
+  const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'multi-git-test-')));
   const dataDir = join(tmpRoot, 'plugin-data');
   const appDataDir = join(tmpRoot, 'app-data');
   const repoA = join(tmpRoot, 'repos', 'repo-a');
@@ -161,22 +161,22 @@ async function run() {
     assert.ok(caps?.resources, 'Server must advertise resources capability');
 
     const toolsRes = await client.listTools();
-    const openTool = toolsRes.tools.find((t) => t.name === 'open_monorepo_git');
-    assert.ok(openTool, 'open_monorepo_git missing from tools/list');
-    assert.equal(openTool._meta?.ui?.resourceUri, 'ui://monorepo-git/app.html');
+    const openTool = toolsRes.tools.find((t) => t.name === 'open_multi_git');
+    assert.ok(openTool, 'open_multi_git missing from tools/list');
+    assert.equal(openTool._meta?.ui?.resourceUri, 'ui://multi-git/app.html');
     assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.type, 'aux_pane');
     const appOverviewTool = toolsRes.tools.find((t) => t.name === 'app_get_session_overview');
     assert.deepEqual(appOverviewTool?._meta?.ui?.visibility, ['app']);
     console.log(`[ok] MCP tools/list metadata verified (${toolsRes.tools.length} tools)`);
 
-    const resRead = await client.readResource({ uri: 'ui://monorepo-git/app.html' });
+    const resRead = await client.readResource({ uri: 'ui://multi-git/app.html' });
     assert.equal(resRead.contents[0].mimeType, 'text/html;profile=mcp-app');
     assert.ok(resRead.contents[0].text.includes('<!doctype html>') || resRead.contents[0].text.includes('<html'));
-    console.log('[ok] MCP resources/read ui://monorepo-git/app.html verified');
+    console.log('[ok] MCP resources/read ui://multi-git/app.html verified');
 
     // Manual launch with empty {}
-    const emptyLaunch = await client.callTool({ name: 'open_monorepo_git', arguments: {} });
-    assert.ok(!emptyLaunch.isError, 'open_monorepo_git({}) must succeed');
+    const emptyLaunch = await client.callTool({ name: 'open_multi_git', arguments: {} });
+    assert.ok(!emptyLaunch.isError, 'open_multi_git({}) must succeed');
     assert.ok(emptyLaunch.structuredContent?.overview?.worktrees?.length >= 2, 'Expected >=2 worktrees on auto-selected session');
 
     // Explicit session inspection (uncommitted)

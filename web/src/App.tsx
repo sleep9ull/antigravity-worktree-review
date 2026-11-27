@@ -40,7 +40,7 @@ let connectPromise: Promise<void> | null = null;
 
 function getMcpApp(): McpApp {
   if (!sharedApp) {
-    sharedApp = new McpApp({ name: 'Monorepo Git', version: '1.0.0' }, {});
+    sharedApp = new McpApp({ name: 'Multi Git', version: '1.0.0' }, {});
   }
   return sharedApp;
 }

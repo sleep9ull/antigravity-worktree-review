@@ -3,11 +3,11 @@ set -euo pipefail
 
 REPO_URL="https://github.com/sleep9ull/antigravity-multi-git.git"
 PLUGINS_ROOT="${HOME}/.gemini/config/plugins"
-PLUGIN_DIR="${PLUGINS_ROOT}/monorepo-git"
+PLUGIN_DIR="${PLUGINS_ROOT}/multi-git"
 
-log() { printf '[monorepo-git] %s\n' "$*"; }
-warn() { printf '[monorepo-git] WARNING: %s\n' "$*" >&2; }
-die() { printf '[monorepo-git] ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[multi-git] %s\n' "$*"; }
+warn() { printf '[multi-git] WARNING: %s\n' "$*" >&2; }
+die() { printf '[multi-git] ERROR: %s\n' "$*" >&2; exit 1; }
 
 command -v git >/dev/null 2>&1 || die "git is required."
 command -v node >/dev/null 2>&1 || die "Node.js (>= 20) is required."
@@ -58,12 +58,12 @@ npm --prefix web run build
 if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
   curl -sf -H "Content-Type: application/json" \
     -H "x-codeium-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" \
-    -d '{"serverName": "monorepo-git_monorepo-git"}' \
+    -d '{"serverName": "multi-git_multi-git"}' \
     "http://${ANTIGRAVITY_LS_ADDRESS}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1 || true
 fi
 
 echo ""
 log "Installation complete!"
-echo "  1. Open Antigravity App and click Overview > Plugins > Monorepo Git (or the '+' menu in the side panel)."
-echo "  2. If upgrading an already-running session, go to Customizations > Installed > Monorepo Git > MCP > Restart."
+echo "  1. Open Antigravity App and click Overview > Plugins > Multi Git (or the '+' menu in the side panel)."
+echo "  2. If upgrading an already-running session, go to Customizations > Installed > Multi Git > MCP > Restart."
 echo ""

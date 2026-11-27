@@ -1,5 +1,5 @@
 {
-  "name": "monorepo-git-plugin",
+  "name": "multi-git-plugin",
   "version": "1.0.0",
   "private": true,
   "type": "module",
@@ -7,7 +7,7 @@
     "setup": "npm install && npm --prefix web install && npm --prefix web run build",
     "build:web": "npm --prefix web run build",
     "test": "node test/integration.test.mjs",
-    "link:plugin": "mkdir -p ~/.gemini/config/plugins && rm -rf ~/.gemini/config/plugins/monorepo-git && ln -s \"$(pwd)\" ~/.gemini/config/plugins/monorepo-git"
+    "link:plugin": "mkdir -p ~/.gemini/config/plugins && rm -rf ~/.gemini/config/plugins/multi-git && ln -s \"$(pwd)\" ~/.gemini/config/plugins/multi-git"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

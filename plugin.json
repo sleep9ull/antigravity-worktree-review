@@ -1,6 +1,6 @@
 {
-  "name": "monorepo-git",
-  "displayName": "Monorepo Git",
+  "name": "multi-git",
+  "displayName": "Multi Git",
   "description": "Inspect git status, diffs, GitHub PRs, and commit/review across multiple repositories and custom worktree paths touched in an Antigravity session.",
   "version": "1.0.0",
   "author": {
@@ -11,7 +11,7 @@
   "repository": "https://github.com/sleep9ull/antigravity-multi-git",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [
-    "Open Monorepo Git to inspect all repositories and custom worktrees changed in this session",
+    "Open Multi Git to inspect all repositories and custom worktrees changed in this session",
     "Show git status, diffs, and GitHub PR checks for the worktrees touched in this conversation",
     "Register my custom git worktree paths and open the multi-repo review panel"
   ]

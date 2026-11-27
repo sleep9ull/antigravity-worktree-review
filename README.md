@@ -1,8 +1,8 @@
-# Antigravity Multi-Git (`monorepo-git`)
+# Antigravity Multi Git (`multi-git`)
 
 一个专为 **Antigravity App** 打造的 **MCP App** 侧边栏插件，用于在单个 Antigravity Session 中同时管理多个 Git 仓库与**非规范路径的自定义 `git worktree`**。
 
-当你在同一个会话中跨越多个仓库工作，或者把 `git worktree` 创建在 Antigravity 默认约定目录之外时，原生 **Review** 面板往往无法捕获这些目录的改动。**Monorepo Git** 挂载在会话右上角 **Overview > Plugins > Monorepo Git**（以及侧边栏 `+` 菜单），自动追踪当前 Session 触达的所有真实 Worktree 路径，提供统一的多仓 Diff 查看、Git 操作与 GitHub PR 状态展示。
+当你在同一个会话中跨越多个仓库工作，或者把 `git worktree` 创建在 Antigravity 默认约定目录之外时，原生 **Review** 面板往往无法捕获这些目录的改动。**Multi Git** 挂载在会话右上角 **Overview > Plugins > Multi Git**（以及侧边栏 `+` 菜单），自动追踪当前 Session 触达的所有真实 Worktree 路径，提供统一的多仓 Diff 查看、Git 操作与 GitHub PR 状态展示。
 
 ---
 
@@ -31,7 +31,7 @@
 
 ### 方式一：一键脚本安装（最推荐）
 
-在终端直接运行以下命令，自动克隆仓库到 `~/.gemini/config/plugins/monorepo-git`、安装依赖并构建前端单文件包：
+在终端直接运行以下命令，自动克隆仓库到 `~/.gemini/config/plugins/multi-git`、安装依赖并构建前端单文件包：
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sleep9ull/antigravity-multi-git/main/install.sh | bash
@@ -42,8 +42,8 @@ curl -fsSL https://raw.githubusercontent.com/sleep9ull/antigravity-multi-git/mai
 ### 方式二：手动克隆安装
 
 ```bash
-git clone https://github.com/sleep9ull/antigravity-multi-git.git ~/.gemini/config/plugins/monorepo-git
-cd ~/.gemini/config/plugins/monorepo-git
+git clone https://github.com/sleep9ull/antigravity-multi-git.git ~/.gemini/config/plugins/multi-git
+cd ~/.gemini/config/plugins/multi-git
 npm run setup
 ```
 
@@ -62,13 +62,13 @@ npm run link:plugin
 
 ## 使用指南
 
-1. **打开面板**：在 Antigravity 对话右上角点击 **Overview > Plugins > Monorepo Git**（或点击侧边栏标签页右侧的 **`+`** 菜单选择 **Monorepo Git**），也可以在对话中直接让 Agent 打开（例如输入 `用 Monorepo Git 查看当前 session 的改动`）。
+1. **打开面板**：在 Antigravity 对话右上角点击 **Overview > Plugins > Multi Git**（或点击侧边栏标签页右侧的 **`+`** 菜单选择 **Multi Git**），也可以在对话中直接让 Agent 打开（例如输入 `用 Multi Git 查看当前 session 的改动`）。
 2. **切换与固定 Worktree**：
    - 顶部下拉框可切换任意历史或运行中的 Session（开启 `Auto` 时在刷新或打开时优先定位最新活跃 Session）。
    - 如果某个自定义目录尚未被捕获，点击 **`+ Worktree`** 粘贴路径即可立即绑定；不需要关注的仓库可点击卡片右上角 `×` 隐藏。
 3. **行级评论联动**：在任意文件的 Diff 中悬停代码行点击 `+` 写下反馈，底部浮栏可选择 **Attach to Prompt** 附着到输入框，或 **Send to Chat** 直接发送给 Agent 执行修改。
 
-> **提示**：如果是首次安装且 Antigravity 已经在运行，在 **Customizations > Installed > Monorepo Git > MCP** 中点击 **Restart**（或新开会话）即可立即生效。
+> **提示**：如果是首次安装且 Antigravity 已经在运行，在 **Customizations > Installed > Multi Git > MCP** 中点击 **Restart**（或新开会话）即可立即生效。
 
 ---
 
@@ -99,14 +99,14 @@ npm test
 ```
 
 - **UI 热更新**：MCP Server 每次打开视图都会实时读取 `web/dist/app.html`，修改前端后只需执行 `npm run build:web` 并关闭重开侧边栏 Tab 即可生效，无需重启 Server。
-- **Server 热更新**：修改 `server/` 代码后，在 Antigravity 的 **Customizations > Installed > Monorepo Git > MCP > ⋮ > Restart** 重启 MCP Server 即可。
+- **Server 热更新**：修改 `server/` 代码后，在 Antigravity 的 **Customizations > Installed > Multi Git > MCP > ⋮ > Restart** 重启 MCP Server 即可。
 
 ---
 
 ## 卸载
 
 ```bash
-rm -rf ~/.gemini/config/plugins/monorepo-git
+rm -rf ~/.gemini/config/plugins/multi-git
 ```
 
 ## License
