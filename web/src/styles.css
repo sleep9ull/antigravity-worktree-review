@@ -717,10 +717,8 @@ textarea {
   justify-content: flex-start;
   gap: 5px;
   padding: 5px 10px;
-  font-size: 13.5px;
+  font-size: 12px;
   font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.03em;
   color: var(--text-tertiary);
   background: var(--bg-secondary);
   border-bottom: 1px solid var(--border-secondary);

@@ -752,8 +752,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                       aria-expanded={!stagedCollapsed}
                       onClick={() => setStagedCollapsed((v) => !v)}
                     >
-                      <span>{stagedCollapsed ? '▸' : '▾'}</span>
-                      <span>Staged Changes ({stagedFiles.length})</span>
+                      <span>staged changes ({stagedFiles.length})</span>
                     </button>
                     {!stagedCollapsed &&
                       renderFileSection(stagedFiles, true, showAllStaged, () =>
@@ -764,7 +763,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
 
                 {(unstagedFiles.length > 0 || stagedFiles.length === 0) &&
                   (unstagedFiles.length === 0 ? (
-                    <div className="file-group-label">Changes (0)</div>
+                    <div className="file-group-label">changes (0)</div>
                   ) : (
                     <>
                       <button
@@ -773,8 +772,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                         aria-expanded={!changesCollapsed}
                         onClick={() => setChangesCollapsed((v) => !v)}
                       >
-                        <span>{changesCollapsed ? '▸' : '▾'}</span>
-                        <span>Changes ({unstagedFiles.length})</span>
+                        <span>changes ({unstagedFiles.length})</span>
                       </button>
                       {!changesCollapsed &&
                         renderFileSection(unstagedFiles, false, showAllChanges, () =>
@@ -784,7 +782,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                   ))}
               </>
             ) : worktree.files.length === 0 ? (
-              <div className="file-group-label">Changes (0)</div>
+              <div className="file-group-label">changes (0)</div>
             ) : (
               <>
                 <button
@@ -793,8 +791,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                   aria-expanded={!branchCollapsed}
                   onClick={() => setBranchCollapsed((v) => !v)}
                 >
-                  <span>{branchCollapsed ? '▸' : '▾'}</span>
-                  <span>Changes ({worktree.files.length})</span>
+                  <span>changes ({worktree.files.length})</span>
                 </button>
                 {!branchCollapsed &&
                   renderFileSection(worktree.files, false, showAllBranch, () =>
