@@ -708,7 +708,6 @@ export const App: React.FC = () => {
                 busyAction={busyAction}
                 canOpenLinks={Boolean(hostCaps?.openLinks)}
                 onSelectFile={handleSelectFile}
-                onOpenInEditor={(abs) => void handleOpenInEditor(abs)}
                 onOpenLink={(url) => void handleOpenLink(url)}
                 onToggleCollapsed={() => handleToggleCard(wt.worktreePath)}
                 onGitAction={handleGitAction}

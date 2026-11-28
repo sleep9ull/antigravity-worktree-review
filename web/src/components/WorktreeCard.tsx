@@ -12,7 +12,6 @@ interface WorktreeCardProps {
   busyAction: string | null;
   canOpenLinks: boolean;
   onSelectFile: (worktreePath: string, file: FileEntry, staged: boolean) => void;
-  onOpenInEditor: (absolutePath: string) => void;
   onOpenLink: (url: string) => void;
   onToggleCollapsed: () => void;
   onGitAction: (params: {
@@ -169,7 +168,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   busyAction,
   canOpenLinks,
   onSelectFile,
-  onOpenInEditor,
   onOpenLink,
   onToggleCollapsed,
   onGitAction,
@@ -182,7 +180,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [commitMsg, setCommitMsg] = useState('');
   const [includeUnstaged, setIncludeUnstaged] = useState(worktree.stagedCount === 0);
   const [amend, setAmend] = useState(false);
-  const [confirmDiscardPath, setConfirmDiscardPath] = useState<string | null>(null);
   const [copiedPath, setCopiedPath] = useState(false);
   const [showAllStaged, setShowAllStaged] = useState(false);
   const [showAllChanges, setShowAllChanges] = useState(false);
@@ -332,8 +329,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
       selectedFile?.worktreePath === worktree.worktreePath &&
       selectedFile?.filePath === file.path &&
       selectedFile?.staged === stagedGroup;
-    const isConfirmingDiscard = confirmDiscardPath === `${stagedGroup}:${file.path}`;
-    const absPath = `${worktree.worktreePath}/${file.path}`;
 
     const addedVal =
       diffMode === 'uncommitted'
@@ -370,91 +365,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             <>
               {addedVal > 0 && <span className="stat-add">+{addedVal}</span>}
               {deletedVal > 0 && <span className="stat-del">-{deletedVal}</span>}
-            </>
-          )}
-        </span>
-
-        <span className="file-actions" onClick={(e) => e.stopPropagation()}>
-          <button
-            type="button"
-            className="icon-btn"
-            title="Open file in Antigravity side panel"
-            onClick={() => onOpenInEditor(absPath)}
-          >
-            ↗
-          </button>
-
-          {diffMode === 'uncommitted' && stagedGroup && (
-            <button
-              type="button"
-              className="icon-btn"
-              title="Unstage file"
-              disabled={isBusy}
-              onClick={() =>
-                onGitAction({
-                  worktreePath: worktree.worktreePath,
-                  action: 'unstage_file',
-                  filePath: file.path,
-                })
-              }
-            >
-              −
-            </button>
-          )}
-
-          {diffMode === 'uncommitted' && !stagedGroup && (
-            <>
-              <button
-                type="button"
-                className="icon-btn"
-                title="Stage file"
-                disabled={isBusy}
-                onClick={() =>
-                  onGitAction({
-                    worktreePath: worktree.worktreePath,
-                    action: 'stage_file',
-                    filePath: file.path,
-                  })
-                }
-              >
-                +
-              </button>
-              {isConfirmingDiscard ? (
-                <>
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-xs"
-                    disabled={isBusy}
-                    onClick={async () => {
-                      await onGitAction({
-                        worktreePath: worktree.worktreePath,
-                        action: 'discard_file',
-                        filePath: file.path,
-                      });
-                      setConfirmDiscardPath(null);
-                    }}
-                  >
-                    Confirm
-                  </button>
-                  <button
-                    type="button"
-                    className="icon-btn"
-                    onClick={() => setConfirmDiscardPath(null)}
-                  >
-                    ✕
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  className="icon-btn danger"
-                  title={file.untracked ? 'Delete untracked file' : 'Discard unstaged changes'}
-                  disabled={isBusy}
-                  onClick={() => setConfirmDiscardPath(`${stagedGroup}:${file.path}`)}
-                >
-                  ↺
-                </button>
-              )}
             </>
           )}
         </span>

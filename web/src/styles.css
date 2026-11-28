@@ -874,13 +874,6 @@ textarea {
   flex-shrink: 0;
 }
 
-.file-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  flex-shrink: 0;
-}
-
 .icon-btn {
   border: none;
   background: transparent;
