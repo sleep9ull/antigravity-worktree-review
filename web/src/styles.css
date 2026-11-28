@@ -368,6 +368,7 @@ textarea {
   padding: 0;
   text-align: left;
   cursor: pointer;
+  user-select: none;
 }
 
 .wt-title-left {
@@ -478,6 +479,11 @@ textarea {
   color: var(--text-secondary);
   cursor: pointer;
   border: 1px solid var(--border-primary);
+}
+
+.badge-pr-compact {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
 }
 
 .badge-git-staged {

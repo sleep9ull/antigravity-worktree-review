@@ -25,6 +25,28 @@ interface WorktreeCardProps {
   }) => Promise<boolean>;
 }
 
+function getPrStateClass(pr: NonNullable<PrLookupResult['pr']>): string {
+  if (pr.isDraft) return 'badge-pr-draft';
+  if (pr.state === 'MERGED') return 'badge-pr-merged';
+  if (pr.state === 'CLOSED') return 'badge-pr-closed';
+  return 'badge-pr-open';
+}
+
+function handleOpenPrUrl(
+  e: React.MouseEvent,
+  url: string,
+  onOpenLink: (url: string) => void,
+  canOpenLinks: boolean,
+) {
+  e.stopPropagation();
+  if (!url) return;
+  if (canOpenLinks) {
+    onOpenLink(url);
+  } else {
+    navigator.clipboard?.writeText(url).catch(() => {});
+  }
+}
+
 function renderPrBadge(
   prResult: PrLookupResult | undefined,
   onOpenLink: (url: string) => void,
@@ -53,10 +75,7 @@ function renderPrBadge(
   const pr = prResult.pr;
   if (!pr) return null;
 
-  let cls = 'badge-pr-open';
-  if (pr.isDraft) cls = 'badge-pr-draft';
-  else if (pr.state === 'MERGED') cls = 'badge-pr-merged';
-  else if (pr.state === 'CLOSED') cls = 'badge-pr-closed';
+  const cls = getPrStateClass(pr);
 
   let checkLabel = '';
   if (pr.checks.total > 0) {
@@ -75,16 +94,68 @@ function renderPrBadge(
       type="button"
       className={`badge ${cls}`}
       title={`${pr.title}\n${pr.headRefName} → ${pr.baseRefName}\n${pr.url}`}
-      onClick={(e) => {
-        e.stopPropagation();
-        if (pr.url && canOpenLinks) {
-          onOpenLink(pr.url);
-        } else if (pr.url) {
-          navigator.clipboard?.writeText(pr.url).catch(() => {});
-        }
-      }}
+      onClick={(e) => handleOpenPrUrl(e, pr.url, onOpenLink, canOpenLinks)}
     >
       {label}
+    </button>
+  );
+}
+
+function renderCompactPrBadge(
+  prResult: PrLookupResult | undefined,
+  onOpenLink: (url: string) => void,
+  canOpenLinks: boolean,
+) {
+  if (prResult?.status !== 'ok' || !prResult.pr) {
+    return null;
+  }
+  const pr = prResult.pr;
+  const cls = getPrStateClass(pr);
+  return (
+    <button
+      type="button"
+      className={`badge badge-pr-compact ${cls}`}
+      title={`${pr.title}\n#${pr.number} ${pr.isDraft ? 'Draft' : pr.state} (${pr.headRefName} → ${pr.baseRefName})\n${pr.url}`}
+      onClick={(e) => handleOpenPrUrl(e, pr.url, onOpenLink, canOpenLinks)}
+    >
+      {pr.state === 'MERGED' ? (
+        <svg
+          width="11"
+          height="11"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="4.5" cy="3.5" r="1.75" />
+          <circle cx="4.5" cy="12.5" r="1.75" />
+          <circle cx="11.5" cy="9.5" r="1.75" />
+          <path d="M4.5 5.25v5.5" />
+          <path d="M4.5 5.5c2 2.5 3.5 3.5 5.25 3.8" />
+        </svg>
+      ) : (
+        <svg
+          width="11"
+          height="11"
+          viewBox="0 0 16 16"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="1.6"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="4.5" cy="3.5" r="1.75" />
+          <circle cx="4.5" cy="12.5" r="1.75" />
+          <circle cx="11.5" cy="12.5" r="1.75" />
+          <path d="M4.5 5.25v5.5" />
+          <path d="M11.5 10.75V6.5a2 2 0 0 0-2-2H8" />
+        </svg>
+      )}
+      <span>#{pr.number}</span>
     </button>
   );
 }
@@ -418,11 +489,18 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   return (
     <section className={`wt-card ${collapsed ? 'collapsed' : ''}`}>
       <div className="wt-header">
-        <button
-          type="button"
+        <div
+          role="button"
+          tabIndex={0}
           className="wt-title-row wt-title-btn"
           aria-expanded={!collapsed}
           onClick={onToggleCollapsed}
+          onKeyDown={(e) => {
+            if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) {
+              e.preventDefault();
+              onToggleCollapsed();
+            }
+          }}
         >
           <div className="wt-title-left">
             <span className="wt-collapse-btn">
@@ -440,13 +518,15 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                   main repo
                 </span>
               ))}
+
+            {collapsed && renderCompactPrBadge(prResult, onOpenLink, canOpenLinks)}
           </div>
 
           <span className="file-stats" style={{ flexShrink: 0 }}>
             <span className="stat-add">+{worktree.totalAdded}</span>
             <span className="stat-del">-{worktree.totalDeleted}</span>
           </span>
-        </button>
+        </div>
 
         {!collapsed && (
           <div className="wt-path-row">
