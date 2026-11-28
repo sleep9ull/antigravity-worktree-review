@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { FileEntry, GitActionType, PrLookupResult, WorktreeStatus } from '../types';
+import { FileTypeIcon } from './FileTypeIcon';
 
 const DEFAULT_VISIBLE_FILES = 7;
+
+function formatCompactPath(fullPath: string): string {
+  return fullPath.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, '~');
+}
 
 interface WorktreeCardProps {
   worktree: WorktreeStatus;
@@ -185,8 +190,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [showAllChanges, setShowAllChanges] = useState(false);
   const [showAllBranch, setShowAllBranch] = useState(false);
   const [stagedCollapsed, setStagedCollapsed] = useState(false);
-  const [changesCollapsed, setChangesCollapsed] = useState(false);
-  const [branchCollapsed, setBranchCollapsed] = useState(false);
 
   useEffect(() => {
     setShowCommit(false);
@@ -204,8 +207,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     setShowAllChanges(false);
     setShowAllBranch(false);
     setStagedCollapsed(false);
-    setChangesCollapsed(false);
-    setBranchCollapsed(false);
     setShowActionsMenu(false);
   }, [worktree.worktreePath, diffMode]);
 
@@ -274,6 +275,11 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     diffMode === 'uncommitted'
       ? worktree.files.filter((f) => f.unstaged || f.untracked || f.conflicted || !f.staged)
       : worktree.files;
+  const hasBody =
+    Boolean(worktree.error) ||
+    (diffMode === 'uncommitted'
+      ? stagedFiles.length > 0 || unstagedFiles.length > 0
+      : worktree.files.length > 0);
 
   const handleCopyPath = () => {
     const fallbackCopy = () => {
@@ -350,11 +356,8 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         onClick={() => onSelectFile(worktree.worktreePath, file, stagedGroup)}
         title={file.origPath ? `${file.origPath} → ${file.path}` : file.path}
       >
-        <span className={`file-status status-${file.status}`}>{file.status}</span>
-        {file.touchedInSession && (
-          <span className="file-touched-dot" title="Edited in this session" />
-        )}
-        <span className="file-path">
+        <FileTypeIcon filePath={file.path} />
+        <span className={`file-path${file.status === 'D' ? ' file-deleted' : ''}`}>
           {file.origPath ? `${file.origPath} → ${file.path}` : file.path}
         </span>
 
@@ -431,10 +434,12 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             {collapsed && renderCompactPrBadge(prResult, onOpenLink, canOpenLinks)}
           </div>
 
-          <span className="file-stats" style={{ flexShrink: 0 }}>
-            <span className="stat-add">+{worktree.totalAdded}</span>
-            <span className="stat-del">-{worktree.totalDeleted}</span>
-          </span>
+          {(worktree.totalAdded > 0 || worktree.totalDeleted > 0) && (
+            <span className="file-stats" style={{ flexShrink: 0 }}>
+              {worktree.totalAdded > 0 && <span className="stat-add">+{worktree.totalAdded}</span>}
+              {worktree.totalDeleted > 0 && <span className="stat-del">-{worktree.totalDeleted}</span>}
+            </span>
+          )}
         </div>
 
         {!collapsed && (
@@ -445,7 +450,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               onClick={handleCopyPath}
               title={copiedPath ? 'Copied path' : `Click to copy: ${worktree.worktreePath}`}
             >
-              <span className="wt-path-text">{worktree.worktreePath}</span>
+              <span className="wt-path-text">{formatCompactPath(worktree.worktreePath)}</span>
               <span className="wt-path-copy-icon" aria-hidden="true">
                 {copiedPath ? (
                   <>✓ Copied</>
@@ -500,36 +505,12 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
 
               {worktree.exists &&
                 !worktree.error &&
-                (diffMode === 'uncommitted' ? (
-                  <>
-                    {conflictedCount > 0 && (
-                      <span className="badge badge-git-conflict" title="Conflicted files">
-                        {conflictedCount} conflict{conflictedCount === 1 ? '' : 's'}
-                      </span>
-                    )}
-                    {worktree.stagedCount > 0 && (
-                      <span className="badge badge-git-staged" title="Staged files">
-                        {worktree.stagedCount} staged
-                      </span>
-                    )}
-                    {worktree.unstagedCount > 0 && (
-                      <span className="badge badge-git-unstaged" title="Modified unstaged files">
-                        {worktree.unstagedCount} unstaged
-                      </span>
-                    )}
-                    {worktree.untrackedCount > 0 && (
-                      <span className="badge badge-git-untracked" title="Untracked new files">
-                        {worktree.untrackedCount} untracked
-                      </span>
-                    )}
-                  </>
-                ) : (
-                  worktree.files.length > 0 && (
-                    <span className="badge badge-git-unstaged" title="Files changed on branch">
-                      {worktree.files.length} changed
-                    </span>
-                  )
-                ))}
+                diffMode === 'uncommitted' &&
+                conflictedCount > 0 && (
+                  <span className="badge badge-git-conflict" title="Conflicted files">
+                    {conflictedCount} conflict{conflictedCount === 1 ? '' : 's'}
+                  </span>
+                )}
 
               {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (
                 <span className="badge badge-src" title={`Comparing working tree against merge-base of ${worktree.baseBranch}`}>
@@ -735,7 +716,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         </form>
       )}
 
-      {!collapsed && (
+      {!collapsed && hasBody && (
         <div className="wt-body">
           {worktree.error && (
             <div className="banner banner-error">{worktree.error}</div>
@@ -743,61 +724,37 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
 
           {!worktree.error &&
             (diffMode === 'uncommitted' ? (
-              <>
-                {stagedFiles.length > 0 && (
-                  <>
-                    <button
-                      type="button"
-                      className="file-group-label file-group-btn"
-                      aria-expanded={!stagedCollapsed}
-                      onClick={() => setStagedCollapsed((v) => !v)}
-                    >
-                      <span>staged changes ({stagedFiles.length})</span>
-                    </button>
-                    {!stagedCollapsed &&
-                      renderFileSection(stagedFiles, true, showAllStaged, () =>
-                        setShowAllStaged((v) => !v),
-                      )}
-                  </>
-                )}
+              stagedFiles.length > 0 ? (
+                <>
+                  <button
+                    type="button"
+                    className="file-group-label file-group-btn"
+                    aria-expanded={!stagedCollapsed}
+                    onClick={() => setStagedCollapsed((v) => !v)}
+                  >
+                    <span>staged ({stagedFiles.length})</span>
+                  </button>
+                  {!stagedCollapsed &&
+                    renderFileSection(stagedFiles, true, showAllStaged, () =>
+                      setShowAllStaged((v) => !v),
+                    )}
 
-                {(unstagedFiles.length > 0 || stagedFiles.length === 0) &&
-                  (unstagedFiles.length === 0 ? (
-                    <div className="file-group-label">changes (0)</div>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        className="file-group-label file-group-btn"
-                        aria-expanded={!changesCollapsed}
-                        onClick={() => setChangesCollapsed((v) => !v)}
-                      >
-                        <span>changes ({unstagedFiles.length})</span>
-                      </button>
-                      {!changesCollapsed &&
-                        renderFileSection(unstagedFiles, false, showAllChanges, () =>
-                          setShowAllChanges((v) => !v),
-                        )}
-                    </>
-                  ))}
-              </>
-            ) : worktree.files.length === 0 ? (
-              <div className="file-group-label">changes (0)</div>
+                  {unstagedFiles.length > 0 &&
+                    renderFileSection(unstagedFiles, false, showAllChanges, () =>
+                      setShowAllChanges((v) => !v),
+                    )}
+                </>
+              ) : (
+                unstagedFiles.length > 0 &&
+                renderFileSection(unstagedFiles, false, showAllChanges, () =>
+                  setShowAllChanges((v) => !v),
+                )
+              )
             ) : (
-              <>
-                <button
-                  type="button"
-                  className="file-group-label file-group-btn"
-                  aria-expanded={!branchCollapsed}
-                  onClick={() => setBranchCollapsed((v) => !v)}
-                >
-                  <span>changes ({worktree.files.length})</span>
-                </button>
-                {!branchCollapsed &&
-                  renderFileSection(worktree.files, false, showAllBranch, () =>
-                    setShowAllBranch((v) => !v),
-                  )}
-              </>
+              worktree.files.length > 0 &&
+              renderFileSection(worktree.files, false, showAllBranch, () =>
+                setShowAllBranch((v) => !v),
+              )
             ))}
         </div>
       )}
