@@ -35,7 +35,7 @@ body,
   background: var(--bg-primary);
   color: var(--text-primary);
   font-family: var(--font-ui);
-  font-size: 14px;
+  font-size: 15.5px;
   line-height: 1.45;
   overflow: hidden;
 }
@@ -86,7 +86,7 @@ textarea {
 .session-select {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  height: 33px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border-primary);
@@ -105,7 +105,7 @@ textarea {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  height: 28px;
+  height: 31px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border-primary);
@@ -113,7 +113,7 @@ textarea {
   color: var(--text-primary);
   cursor: pointer;
   white-space: nowrap;
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 500;
   transition: background 0.12s ease, border-color 0.12s ease;
 }
@@ -153,9 +153,9 @@ textarea {
 }
 
 .btn-xs {
-  height: 24px;
+  height: 27px;
   padding: 0 6px;
-  font-size: 12.5px;
+  font-size: 14px;
 }
 
 .btn-active {
@@ -173,12 +173,12 @@ textarea {
 }
 
 .segmented button {
-  height: 26px;
+  height: 29px;
   padding: 0 8px;
   border: none;
   background: transparent;
   cursor: pointer;
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 500;
   color: var(--text-secondary);
 }
@@ -210,13 +210,13 @@ textarea {
 .add-worktree-bar input {
   flex: 1;
   min-width: 0;
-  height: 30px;
+  height: 33px;
   padding: 0 8px;
   border-radius: 6px;
   border: 1px solid var(--border-primary);
   background: var(--bg-primary);
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14.5px;
   outline: none;
 }
 
@@ -226,7 +226,7 @@ textarea {
 
 .banner {
   padding: 6px 10px;
-  font-size: 13px;
+  font-size: 14.5px;
   border-bottom: 1px solid var(--border-secondary);
   display: flex;
   align-items: center;
@@ -336,7 +336,7 @@ textarea {
   align-items: center;
   gap: 5px;
   font-weight: 600;
-  font-size: 15.5px;
+  font-size: 17px;
   color: var(--text-primary);
   min-width: 0;
 }
@@ -353,7 +353,7 @@ textarea {
   gap: 3px;
   padding: 1px 5px;
   border-radius: 4px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -459,7 +459,7 @@ textarea {
   background: var(--bg-primary);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13.5px;
   text-align: left;
   cursor: pointer;
   transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
@@ -482,7 +482,7 @@ textarea {
   align-items: center;
   gap: 3px;
   font-family: var(--font-ui);
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 500;
   opacity: 0.65;
   margin-top: 1px;
@@ -586,7 +586,7 @@ textarea {
   border-radius: 5px;
   background: transparent;
   color: var(--text-primary);
-  font-size: 13px;
+  font-size: 14.5px;
   font-weight: 500;
   text-align: left;
   cursor: pointer;
@@ -641,7 +641,7 @@ textarea {
   justify-content: space-between;
   gap: 8px;
   flex-wrap: wrap;
-  font-size: 12.5px;
+  font-size: 14px;
 }
 
 .commit-checks {
@@ -664,7 +664,7 @@ textarea {
   justify-content: flex-start;
   gap: 5px;
   padding: 5px 10px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.03em;
@@ -716,7 +716,7 @@ textarea {
   display: flex;
   align-items: center;
   gap: 6px;
-  height: 31px;
+  height: 34px;
   padding: 5px 10px;
   border-bottom: 1px solid var(--border-secondary);
   cursor: pointer;
@@ -735,7 +735,7 @@ textarea {
   border-top: 1px solid var(--border-secondary);
   background: var(--bg-secondary);
   color: var(--text-info);
-  font-size: 12.5px;
+  font-size: 14px;
   font-weight: 500;
   text-align: center;
   cursor: pointer;
@@ -761,14 +761,14 @@ textarea {
 }
 
 .file-status {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 4px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   font-family: var(--font-mono);
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 700;
   flex-shrink: 0;
 }
@@ -802,7 +802,7 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14.5px;
 }
 
 .file-touched-dot {
@@ -816,7 +816,7 @@ textarea {
 .file-stats {
   display: inline-flex;
   gap: 4px;
-  font-size: 12px;
+  font-size: 13.5px;
   font-family: var(--font-mono);
   flex-shrink: 0;
 }
@@ -835,7 +835,7 @@ textarea {
   cursor: pointer;
   padding: 2px 4px;
   border-radius: 4px;
-  font-size: 13px;
+  font-size: 14.5px;
   line-height: 1;
 }
 
@@ -871,7 +871,7 @@ textarea {
 
 .diff-file-name {
   font-family: var(--font-mono);
-  font-size: 13.5px;
+  font-size: 15px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -882,7 +882,7 @@ textarea {
   flex: 1;
   overflow: auto;
   font-family: var(--font-mono);
-  font-size: 13px;
+  font-size: 14.5px;
   line-height: 1.45;
 }
 
@@ -892,7 +892,7 @@ textarea {
   color: var(--text-info);
   border-top: 1px solid var(--border-secondary);
   border-bottom: 1px solid var(--border-secondary);
-  font-size: 12.5px;
+  font-size: 14px;
 }
 
 .diff-table {
@@ -906,18 +906,18 @@ textarea {
 }
 
 .diff-ln {
-  width: 46px;
+  width: 50px;
   padding: 1px 6px 1px 4px;
   text-align: right;
   color: var(--text-tertiary);
   user-select: none;
   vertical-align: top;
-  font-size: 12px;
+  font-size: 13.5px;
   border-right: 1px solid var(--border-secondary);
 }
 
 .diff-cmt-col {
-  width: 24px;
+  width: 26px;
   text-align: center;
   vertical-align: top;
   padding: 1px 0;
@@ -928,11 +928,11 @@ textarea {
   border: none;
   background: var(--ring-primary);
   color: #ffffff;
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
   border-radius: 4px;
-  font-size: 13px;
-  line-height: 16px;
+  font-size: 14.5px;
+  line-height: 18px;
   cursor: pointer;
   padding: 0;
 }
@@ -980,7 +980,7 @@ textarea {
   border: 1px solid var(--border-primary);
   background: var(--bg-primary);
   font-family: var(--font-ui);
-  font-size: 13.5px;
+  font-size: 15px;
   outline: none;
 }
 
@@ -999,7 +999,7 @@ textarea {
   justify-content: space-between;
   gap: 8px;
   font-family: var(--font-ui);
-  font-size: 13px;
+  font-size: 14.5px;
 }
 
 /* Comment tray */
@@ -1044,7 +1044,7 @@ textarea {
   border-radius: 5px;
   background: var(--bg-primary);
   border: 1px solid var(--border-secondary);
-  font-size: 12.5px;
+  font-size: 14px;
 }
 
 .empty-state {
@@ -1078,7 +1078,7 @@ textarea {
   border: none;
   background: transparent;
   padding: 0;
-  font-size: 12.5px;
+  font-size: 14px;
   color: var(--text-tertiary);
   cursor: pointer;
   transition: color 0.12s ease;

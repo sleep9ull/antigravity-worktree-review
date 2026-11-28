@@ -55,7 +55,7 @@ export const CommentTray: React.FC<CommentTrayProps> = ({
           type="button"
           className="wt-collapse-btn"
           onClick={() => setExpanded((v) => !v)}
-          style={{ fontSize: '13px' }}
+          style={{ fontSize: '14.5px' }}
         >
           <span>{expanded ? '▾' : '▸'}</span>
           <span>
