@@ -14,6 +14,8 @@ const MAX_BUFFER = 10 * 1024 * 1024;
 const CHECK_TIMEOUT_MS = 15_000;
 const PULL_TIMEOUT_MS = 30_000;
 const BUILD_TIMEOUT_MS = 180_000;
+const SEMVER_RE = /^v?(\d+)\.(\d+)\.(\d+)$/;
+const STRICT_TAG_RE = /^v(\d+)\.(\d+)\.(\d+)$/;
 
 interface CommandResult {
   ok: boolean;
@@ -29,6 +31,13 @@ interface PluginGitTarget {
   remote: string;
   remoteBranch: string;
   remoteRef: string;
+}
+
+interface RemoteSemverTag {
+  tag: string;
+  version: string;
+  fullSha: string;
+  shortSha: string;
 }
 
 let activeUpdatePromise: Promise<PluginUpdateApplyResult> | null = null;
@@ -59,6 +68,44 @@ async function runCommand(
         : getErrorMessage(err);
     return { ok: false, stdout, stderr };
   }
+}
+
+export function readPluginVersion(root: string): string {
+  const pkgPath = join(root, 'package.json');
+  if (!existsSync(pkgPath)) return '0.1.0';
+  try {
+    const raw: unknown = JSON.parse(readFileSync(pkgPath, 'utf8'));
+    if (!isRecord(raw) || typeof raw.version !== 'string') return '0.1.0';
+    const cleaned = raw.version.trim().replace(/^v/i, '');
+    return cleaned || '0.1.0';
+  } catch {
+    return '0.1.0';
+  }
+}
+
+function parseSemver(input: string): [number, number, number] | null {
+  const m = SEMVER_RE.exec(input.trim());
+  if (!m) return null;
+  return [
+    Number.parseInt(m[1], 10),
+    Number.parseInt(m[2], 10),
+    Number.parseInt(m[3], 10),
+  ];
+}
+
+function compareSemver(a: string, b: string): number {
+  const pa = parseSemver(a);
+  const pb = parseSemver(b);
+  if (!pa || !pb) {
+    if (a === b) return 0;
+    return a > b ? 1 : -1;
+  }
+  for (let i = 0; i < 3; i++) {
+    if (pa[i] !== pb[i]) {
+      return pa[i] > pb[i] ? 1 : -1;
+    }
+  }
+  return 0;
 }
 
 async function resolvePluginGitTarget(pluginRoot: string): Promise<PluginGitTarget | null> {
@@ -128,6 +175,59 @@ async function resolvePluginGitTarget(pluginRoot: string): Promise<PluginGitTarg
   };
 }
 
+async function findLatestRemoteSemverTag(
+  root: string,
+  remote: string,
+): Promise<{ ok: true; tagInfo: RemoteSemverTag | null } | { ok: false; message: string }> {
+  const lsRes = await runCommand(
+    'git',
+    ['ls-remote', '--tags', remote, 'refs/tags/v*'],
+    root,
+    CHECK_TIMEOUT_MS,
+  );
+  if (!lsRes.ok) {
+    return {
+      ok: false,
+      message: lsRes.stderr.trim() || 'Failed to query remote releases.',
+    };
+  }
+
+  const tagMap = new Map<string, { fullSha: string; peeled: boolean }>();
+  for (const rawLine of lsRes.stdout.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line) continue;
+    const parts = line.split(/\s+/);
+    if (parts.length < 2) continue;
+    const fullSha = parts[0];
+    const refPart = parts[1];
+    const peeled = refPart.endsWith('^{}');
+    const refName = peeled ? refPart.slice(0, -3) : refPart;
+    if (!refName.startsWith('refs/tags/')) continue;
+    const tag = refName.slice('refs/tags/'.length);
+    if (!STRICT_TAG_RE.test(tag)) continue;
+
+    const existing = tagMap.get(tag);
+    if (!existing || peeled) {
+      tagMap.set(tag, { fullSha, peeled });
+    }
+  }
+
+  let best: RemoteSemverTag | null = null;
+  for (const [tag, entry] of tagMap.entries()) {
+    const version = tag.slice(1);
+    if (!best || compareSemver(version, best.version) > 0) {
+      best = {
+        tag,
+        version,
+        fullSha: entry.fullSha,
+        shortSha: entry.fullSha.slice(0, 7),
+      };
+    }
+  }
+
+  return { ok: true, tagInfo: best };
+}
+
 function hasBuildScript(root: string): boolean {
   const pkgPath = join(root, 'package.json');
   if (!existsSync(pkgPath)) return false;
@@ -140,13 +240,62 @@ function hasBuildScript(root: string): boolean {
   }
 }
 
+function extractDepsSignature(jsonText: string): string | null {
+  try {
+    const parsed: unknown = JSON.parse(jsonText);
+    if (!isRecord(parsed)) return null;
+    return JSON.stringify({
+      dependencies: parsed.dependencies ?? null,
+      devDependencies: parsed.devDependencies ?? null,
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function didDepsChange(
+  root: string,
+  prevFullSha: string,
+  relPkgPath: string,
+  relLockPath: string,
+  changedFiles: readonly string[],
+): Promise<boolean> {
+  if (changedFiles.includes(relLockPath)) {
+    return true;
+  }
+  if (!changedFiles.includes(relPkgPath)) {
+    return false;
+  }
+  const prevRes = await runCommand(
+    'git',
+    ['show', `${prevFullSha}:${relPkgPath}`],
+    root,
+    CHECK_TIMEOUT_MS,
+  );
+  if (!prevRes.ok) {
+    return true;
+  }
+  const currPath = join(root, relPkgPath);
+  if (!existsSync(currPath)) {
+    return true;
+  }
+  const prevSig = extractDepsSignature(prevRes.stdout);
+  const currSig = extractDepsSignature(readFileSync(currPath, 'utf8'));
+  if (prevSig === null || currSig === null) {
+    return true;
+  }
+  return prevSig !== currSig;
+}
+
 export async function checkForUpdate(pluginRoot: string): Promise<PluginUpdateInfo> {
   const target = await resolvePluginGitTarget(pluginRoot);
   if (!target) {
+    const fallbackVersion = pluginRoot && existsSync(pluginRoot) ? readPluginVersion(pluginRoot) : '0.1.0';
     return {
       status: 'unsupported',
       hasUpdate: false,
       behindCount: 0,
+      currentVersion: fallbackVersion,
       localSha: '',
       remoteSha: '',
       branch: '',
@@ -155,74 +304,43 @@ export async function checkForUpdate(pluginRoot: string): Promise<PluginUpdateIn
     };
   }
 
-  const fetchRes = await runCommand(
-    'git',
-    ['fetch', '--quiet', target.remote, target.remoteBranch],
-    target.root,
-    CHECK_TIMEOUT_MS,
-  );
-  if (!fetchRes.ok) {
+  const currentVersion = readPluginVersion(target.root);
+  const [latestRes, statusRes] = await Promise.all([
+    findLatestRemoteSemverTag(target.root, target.remote),
+    runCommand('git', ['status', '--porcelain'], target.root, CHECK_TIMEOUT_MS),
+  ]);
+
+  if (!latestRes.ok) {
     return {
       status: 'error',
       hasUpdate: false,
       behindCount: 0,
+      currentVersion,
       localSha: target.localSha,
       remoteSha: '',
       branch: target.branch,
       remoteRef: target.remoteRef,
-      message: fetchRes.stderr.trim() || 'Failed to check remote for updates.',
+      message: latestRes.message,
     };
   }
 
-  const refCheck = await runCommand(
-    'git',
-    ['rev-parse', '--verify', target.remoteRef],
-    target.root,
-    CHECK_TIMEOUT_MS,
-  );
-  const compareRef = refCheck.ok ? target.remoteRef : 'FETCH_HEAD';
-
-  const [remoteShaRes, countRes, statusRes] = await Promise.all([
-    runCommand('git', ['rev-parse', '--short', compareRef], target.root, CHECK_TIMEOUT_MS),
-    runCommand(
-      'git',
-      ['rev-list', '--left-right', '--count', `HEAD...${compareRef}`],
-      target.root,
-      CHECK_TIMEOUT_MS,
-    ),
-    runCommand('git', ['status', '--porcelain'], target.root, CHECK_TIMEOUT_MS),
-  ]);
-
-  const remoteSha = remoteShaRes.ok ? remoteShaRes.stdout.trim() : '';
-  let behindCount = 0;
-  if (countRes.ok) {
-    const parts = countRes.stdout.trim().split(/\s+/);
-    const parsed = Number.parseInt(parts[1] ?? '0', 10);
-    if (Number.isFinite(parsed) && parsed > 0) {
-      behindCount = parsed;
-    }
-  }
+  const latest = latestRes.tagInfo;
   const dirty = statusRes.ok && statusRes.stdout.trim().length > 0;
 
-  if (behindCount > 0) {
-    const logRes = await runCommand(
-      'git',
-      ['log', '-1', '--format=%s', compareRef],
-      target.root,
-      CHECK_TIMEOUT_MS,
-    );
-    const latestCommitSubject = logRes.ok ? logRes.stdout.trim() : undefined;
+  if (latest && compareSemver(latest.version, currentVersion) > 0) {
     return {
       status: 'update_available',
       hasUpdate: true,
-      behindCount,
+      behindCount: 1,
+      currentVersion,
+      latestVersion: latest.version,
+      latestTag: latest.tag,
       localSha: target.localSha,
-      remoteSha,
+      remoteSha: latest.shortSha,
       branch: target.branch,
-      remoteRef: target.remoteRef,
-      ...(latestCommitSubject ? { latestCommitSubject } : {}),
+      remoteRef: latest.tag,
       dirty,
-      message: `${behindCount} update(s) available (${target.localSha} → ${remoteSha}).`,
+      message: `Update available: v${currentVersion} → ${latest.tag}.`,
     };
   }
 
@@ -230,12 +348,15 @@ export async function checkForUpdate(pluginRoot: string): Promise<PluginUpdateIn
     status: 'up_to_date',
     hasUpdate: false,
     behindCount: 0,
+    currentVersion,
+    latestVersion: latest?.version ?? currentVersion,
+    ...(latest ? { latestTag: latest.tag } : {}),
     localSha: target.localSha,
-    remoteSha: remoteSha || target.localSha,
+    remoteSha: latest?.shortSha || target.localSha,
     branch: target.branch,
-    remoteRef: target.remoteRef,
+    remoteRef: latest?.tag || target.remoteRef,
     dirty,
-    message: `Already up to date (${target.localSha}).`,
+    message: `Already up to date (v${currentVersion}).`,
   };
 }
 
@@ -247,11 +368,14 @@ async function performPluginUpdate(pluginRoot: string): Promise<PluginUpdateAppl
       updated: false,
       previousSha: '',
       currentSha: '',
+      previousVersion: '0.1.0',
+      currentVersion: '0.1.0',
       serverChanged: false,
       message: 'Plugin directory is not a Git repository.',
     };
   }
 
+  const currentVersion = readPluginVersion(target.root);
   const statusRes = await runCommand('git', ['status', '--porcelain'], target.root, CHECK_TIMEOUT_MS);
   if (!statusRes.ok || statusRes.stdout.trim().length > 0) {
     return {
@@ -259,26 +383,77 @@ async function performPluginUpdate(pluginRoot: string): Promise<PluginUpdateAppl
       updated: false,
       previousSha: target.localSha,
       currentSha: target.localSha,
+      previousVersion: currentVersion,
+      currentVersion,
       serverChanged: false,
       message: 'Cannot auto-update: local uncommitted changes exist in the plugin directory.',
     };
   }
 
-  const pullRes = await runCommand(
-    'git',
-    ['pull', '--ff-only', target.remote, target.remoteBranch],
-    target.root,
-    PULL_TIMEOUT_MS,
-  );
-  if (!pullRes.ok) {
-    const detail = pullRes.stderr.trim() || pullRes.stdout.trim() || 'Unknown error';
+  const latestRes = await findLatestRemoteSemverTag(target.root, target.remote);
+  if (!latestRes.ok) {
     return {
       ok: false,
       updated: false,
       previousSha: target.localSha,
       currentSha: target.localSha,
+      previousVersion: currentVersion,
+      currentVersion,
       serverChanged: false,
-      message: `git pull --ff-only failed: ${detail}`,
+      message: latestRes.message,
+    };
+  }
+
+  const latest = latestRes.tagInfo;
+  if (!latest || compareSemver(latest.version, currentVersion) <= 0) {
+    return {
+      ok: true,
+      updated: false,
+      previousSha: target.localSha,
+      currentSha: target.localSha,
+      previousVersion: currentVersion,
+      currentVersion,
+      serverChanged: false,
+      message: `Already up to date (v${currentVersion}).`,
+    };
+  }
+
+  const fetchTagRes = await runCommand(
+    'git',
+    ['fetch', '--quiet', '--force', target.remote, `refs/tags/${latest.tag}:refs/tags/${latest.tag}`],
+    target.root,
+    PULL_TIMEOUT_MS,
+  );
+  if (!fetchTagRes.ok) {
+    const detail = fetchTagRes.stderr.trim() || fetchTagRes.stdout.trim() || 'Unknown error';
+    return {
+      ok: false,
+      updated: false,
+      previousSha: target.localSha,
+      currentSha: target.localSha,
+      previousVersion: currentVersion,
+      currentVersion,
+      serverChanged: false,
+      message: `Failed to fetch ${latest.tag}: ${detail}`,
+    };
+  }
+
+  const advanceRes =
+    target.branch === 'HEAD'
+      ? await runCommand('git', ['checkout', '--quiet', latest.tag], target.root, PULL_TIMEOUT_MS)
+      : await runCommand('git', ['merge', '--ff-only', latest.tag], target.root, PULL_TIMEOUT_MS);
+
+  if (!advanceRes.ok) {
+    const detail = advanceRes.stderr.trim() || advanceRes.stdout.trim() || 'Unknown error';
+    return {
+      ok: false,
+      updated: false,
+      previousSha: target.localSha,
+      currentSha: target.localSha,
+      previousVersion: currentVersion,
+      currentVersion,
+      serverChanged: false,
+      message: `Cannot fast-forward ${target.branch} to ${latest.tag}: ${detail}`,
     };
   }
 
@@ -293,13 +468,17 @@ async function performPluginUpdate(pluginRoot: string): Promise<PluginUpdateAppl
       : currentFullSha.slice(0, 7);
 
   if (currentFullSha === target.localFullSha) {
+    const refreshedVersion = readPluginVersion(target.root);
     return {
       ok: true,
       updated: false,
       previousSha: target.localSha,
       currentSha,
+      previousVersion: currentVersion,
+      currentVersion: refreshedVersion,
+      targetTag: latest.tag,
       serverChanged: false,
-      message: `Already up to date (${currentSha}).`,
+      message: `Already up to date (v${refreshedVersion}).`,
     };
   }
 
@@ -316,20 +495,22 @@ async function performPluginUpdate(pluginRoot: string): Promise<PluginUpdateAppl
         .filter(Boolean)
     : [];
 
-  const serverChanged = changedFiles.some(
-    (f) =>
-      f.startsWith('server/') ||
-      f.startsWith('scripts/') ||
-      f === 'package.json' ||
-      f === 'package-lock.json' ||
-      f === 'mcp_config.json',
-  );
-  const rootDepsChanged = changedFiles.some(
-    (f) => f === 'package.json' || f === 'package-lock.json',
-  );
-  const webDepsChanged = changedFiles.some(
-    (f) => f === 'web/package.json' || f === 'web/package-lock.json',
-  );
+  const [rootDepsChanged, webDepsChanged] = await Promise.all([
+    didDepsChange(target.root, target.localFullSha, 'package.json', 'package-lock.json', changedFiles),
+    didDepsChange(
+      target.root,
+      target.localFullSha,
+      'web/package.json',
+      'web/package-lock.json',
+      changedFiles,
+    ),
+  ]);
+
+  const serverChanged =
+    rootDepsChanged ||
+    changedFiles.some(
+      (f) => f.startsWith('server/') || f.startsWith('scripts/') || f === 'mcp_config.json',
+    );
 
   if (hasBuildScript(target.root)) {
     const npmCmd = process.platform === 'win32' ? 'npm.cmd' : 'npm';
@@ -342,6 +523,9 @@ async function performPluginUpdate(pluginRoot: string): Promise<PluginUpdateAppl
           updated: false,
           previousSha: target.localSha,
           currentSha,
+          previousVersion: currentVersion,
+          currentVersion: readPluginVersion(target.root),
+          targetTag: latest.tag,
           serverChanged,
           message: `npm install failed: ${installRes.stderr.trim() || installRes.stdout.trim()}`,
         };
@@ -361,6 +545,9 @@ async function performPluginUpdate(pluginRoot: string): Promise<PluginUpdateAppl
           updated: false,
           previousSha: target.localSha,
           currentSha,
+          previousVersion: currentVersion,
+          currentVersion: readPluginVersion(target.root),
+          targetTag: latest.tag,
           serverChanged,
           message: `npm --prefix web install failed: ${webInstallRes.stderr.trim() || webInstallRes.stdout.trim()}`,
         };
@@ -374,21 +561,28 @@ async function performPluginUpdate(pluginRoot: string): Promise<PluginUpdateAppl
         updated: false,
         previousSha: target.localSha,
         currentSha,
+        previousVersion: currentVersion,
+        currentVersion: readPluginVersion(target.root),
+        targetTag: latest.tag,
         serverChanged,
         message: `npm run build failed: ${buildRes.stderr.trim() || buildRes.stdout.trim()}`,
       };
     }
   }
 
+  const newVersion = readPluginVersion(target.root) || latest.version;
   return {
     ok: true,
     updated: true,
     previousSha: target.localSha,
     currentSha,
+    previousVersion: currentVersion,
+    currentVersion: newVersion,
+    targetTag: latest.tag,
     serverChanged,
     message: serverChanged
-      ? `Updated ${target.localSha} → ${currentSha}. Restart Worktree Review MCP server and reopen the panel to apply backend changes.`
-      : `Updated ${target.localSha} → ${currentSha}. Close and reopen Worktree Review to load the latest UI.`,
+      ? `Updated v${currentVersion} → ${latest.tag}. Restart Worktree Review MCP server and reopen the panel to apply backend changes.`
+      : `Updated v${currentVersion} → ${latest.tag}. Close and reopen Worktree Review to load the latest UI.`,
   };
 }
 

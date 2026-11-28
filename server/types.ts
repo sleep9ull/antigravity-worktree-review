@@ -253,6 +253,9 @@ export interface PluginUpdateInfo {
   status: PluginUpdateStatus;
   hasUpdate: boolean;
   behindCount: number;
+  currentVersion: string;
+  latestVersion?: string;
+  latestTag?: string;
   localSha: string;
   remoteSha: string;
   branch: string;
@@ -267,6 +270,9 @@ export interface PluginUpdateApplyResult {
   updated: boolean;
   previousSha: string;
   currentSha: string;
+  previousVersion: string;
+  currentVersion: string;
+  targetTag?: string;
   serverChanged: boolean;
   message: string;
 }

@@ -413,6 +413,7 @@ async function run(): Promise<void> {
       join(pluginUpstream, 'package.json'),
       JSON.stringify({
         name: 'plugin-test',
+        version: '0.1.0',
         scripts: {
           build: `node -e "require('node:fs').writeFileSync('built.marker', 'ok')"`,
         },
@@ -420,8 +421,10 @@ async function run(): Promise<void> {
     );
     git(pluginUpstream, ['add', '-A']);
     git(pluginUpstream, ['commit', '-m', 'init plugin']);
+    git(pluginUpstream, ['tag', '-a', 'v0.1.0', '-m', 'Release v0.1.0']);
     git(pluginUpstream, ['remote', 'add', 'origin', pluginRemote]);
     git(pluginUpstream, ['push', '-u', 'origin', 'main']);
+    git(pluginUpstream, ['push', 'origin', 'v0.1.0']);
     git(tmpRoot, ['clone', pluginRemote, pluginClone]);
 
     // 5. Connect real MCP Client over stdio to dist/server/index.js
@@ -822,13 +825,41 @@ async function run(): Promise<void> {
     const initialUpdate = getUpdateInfo(initialCheckRes);
     assert.equal(initialUpdate.status, 'up_to_date');
     assert.equal(initialUpdate.hasUpdate, false);
-    assert.equal(initialUpdate.behindCount, 0);
+    assert.equal(initialUpdate.currentVersion, '0.1.0');
 
+    // Push an untagged commit to main: release-based checker must stay up_to_date
+    writeFileSync(join(pluginUpstream, 'README-note.md'), '# Unreleased note\n');
+    git(pluginUpstream, ['add', '-A']);
+    git(pluginUpstream, ['commit', '-m', 'docs: unreleased change']);
+    git(pluginUpstream, ['push', 'origin', 'main']);
+
+    const untaggedCheckRes = await client.callTool({
+      name: 'app_check_update',
+      arguments: {},
+    });
+    const untaggedUpdate = getUpdateInfo(untaggedCheckRes);
+    assert.equal(untaggedUpdate.status, 'up_to_date');
+    assert.equal(untaggedUpdate.hasUpdate, false);
+    assert.equal(untaggedUpdate.currentVersion, '0.1.0');
+
+    // Publish v0.2.0 release commit & annotated tag on plugin-remote.git
+    writeFileSync(
+      join(pluginUpstream, 'package.json'),
+      JSON.stringify({
+        name: 'plugin-test',
+        version: '0.2.0',
+        scripts: {
+          build: `node -e "require('node:fs').writeFileSync('built.marker', 'ok')"`,
+        },
+      }),
+    );
     mkdirSync(join(pluginUpstream, 'web', 'src'), { recursive: true });
     writeFileSync(join(pluginUpstream, 'web', 'src', 'fake.ts'), 'export const v = 2;\n');
     git(pluginUpstream, ['add', '-A']);
-    git(pluginUpstream, ['commit', '-m', 'ui: update fake frontend']);
+    git(pluginUpstream, ['commit', '-m', 'release: v0.2.0']);
+    git(pluginUpstream, ['tag', '-a', 'v0.2.0', '-m', 'Release v0.2.0']);
     git(pluginUpstream, ['push', 'origin', 'main']);
+    git(pluginUpstream, ['push', 'origin', 'v0.2.0']);
 
     const availCheckRes = await client.callTool({
       name: 'app_check_update',
@@ -837,8 +868,9 @@ async function run(): Promise<void> {
     const availUpdate = getUpdateInfo(availCheckRes);
     assert.equal(availUpdate.status, 'update_available');
     assert.equal(availUpdate.hasUpdate, true);
-    assert.equal(availUpdate.behindCount, 1);
-    assert.equal(availUpdate.latestCommitSubject, 'ui: update fake frontend');
+    assert.equal(availUpdate.currentVersion, '0.1.0');
+    assert.equal(availUpdate.latestVersion, '0.2.0');
+    assert.equal(availUpdate.latestTag, 'v0.2.0');
 
     const dirtyMarker = join(pluginClone, 'dirty.txt');
     writeFileSync(dirtyMarker, 'uncommitted local edit\n');
@@ -858,6 +890,9 @@ async function run(): Promise<void> {
     const applyResult = getUpdateApplyResult(applyRes);
     assert.equal(applyResult.ok, true);
     assert.equal(applyResult.updated, true);
+    assert.equal(applyResult.previousVersion, '0.1.0');
+    assert.equal(applyResult.currentVersion, '0.2.0');
+    assert.equal(applyResult.targetTag, 'v0.2.0');
     assert.equal(applyResult.serverChanged, false);
     assert.ok(existsSync(join(pluginClone, 'built.marker')), 'Update must run npm run build');
 
@@ -868,6 +903,7 @@ async function run(): Promise<void> {
     const finalUpdate = getUpdateInfo(finalCheckRes);
     assert.equal(finalUpdate.status, 'up_to_date');
     assert.equal(finalUpdate.hasUpdate, false);
+    assert.equal(finalUpdate.currentVersion, '0.2.0');
     console.log('[ok] Plugin update checker & self-update verified');
 
     console.log('\nALL INTEGRATION TESTS PASSED');

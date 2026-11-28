@@ -28,6 +28,8 @@ const TogglePaneResponseSchema = z.looseObject({
   isError: z.boolean().optional(),
 });
 
+declare const __APP_VERSION__: string;
+
 const UPDATE_CHECK_COOLDOWN_MS = 10 * 60 * 1000;
 
 function applyThemeContext(ctx: Partial<McpUiHostContext> | undefined) {
@@ -90,7 +92,8 @@ let connectPromise: Promise<void> | null = null;
 
 function getMcpApp(): McpApp {
   if (!sharedApp) {
-    sharedApp = new McpApp({ name: 'Worktree Review', version: '1.0.0' }, {});
+    const appVersion = typeof __APP_VERSION__ === 'string' ? __APP_VERSION__ : '0.1.0';
+    sharedApp = new McpApp({ name: 'Worktree Review', version: appVersion }, {});
   }
   return sharedApp;
 }
@@ -645,10 +648,13 @@ export const App: React.FC = () => {
           status: 'up_to_date',
           hasUpdate: false,
           behindCount: 0,
+          currentVersion: result.currentVersion,
+          latestVersion: result.currentVersion,
+          latestTag: result.targetTag,
           localSha: result.currentSha,
           remoteSha: result.currentSha,
           branch: updateInfo?.branch ?? 'main',
-          remoteRef: updateInfo?.remoteRef ?? 'origin/main',
+          remoteRef: result.targetTag ?? updateInfo?.remoteRef ?? 'origin/main',
           message: result.message,
         });
         setBanner({ kind: 'info', text: result.message });
@@ -798,11 +804,7 @@ export const App: React.FC = () => {
               className="footer-capsule-btn footer-capsule-update"
               disabled={updatingPlugin}
               onClick={() => void handleApplyUpdate()}
-              title={
-                updateInfo.latestCommitSubject
-                  ? `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}: ${updateInfo.latestCommitSubject}`
-                  : `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}`
-              }
+              title={`Update v${updateInfo.currentVersion} → ${updateInfo.latestTag ?? updateInfo.remoteSha} — click to update`}
             >
               <svg
                 width="12"
@@ -818,16 +820,18 @@ export const App: React.FC = () => {
                 <path d="M8 12.5V3.5" />
                 <path d="M4.25 7.25L8 3.5L11.75 7.25" />
               </svg>
-              <span>{updatingPlugin ? 'updating…' : 'update'}</span>
+              <span>
+                {updatingPlugin ? 'updating…' : `update ${updateInfo.latestTag ?? ''}`.trim()}
+              </span>
             </button>
           ) : updateInfo?.status === 'up_to_date' ? (
             <button
               type="button"
               className="footer-capsule-btn footer-capsule-idle"
               onClick={() => void checkForUpdates(true)}
-              title={`Up to date (${updateInfo.localSha}) — click to re-check`}
+              title={`Worktree Review v${updateInfo.currentVersion} (${updateInfo.localSha}) — click to check for new releases`}
             >
-              <span>up to date</span>
+              <span>{`v${updateInfo.currentVersion} · up to date`}</span>
             </button>
           ) : (
             <span className="footer-capsule-placeholder" aria-hidden="true" />

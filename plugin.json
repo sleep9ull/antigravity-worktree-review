@@ -2,7 +2,7 @@
   "name": "worktree-review",
   "displayName": "Worktree Review",
   "description": "Inspect git status, diffs, GitHub PRs, and commit/review across multiple repositories and custom worktree paths touched in an Antigravity session.",
-  "version": "1.0.0",
+  "version": "0.1.0",
   "author": {
     "name": "sleep9ull",
     "url": "https://github.com/sleep9ull"

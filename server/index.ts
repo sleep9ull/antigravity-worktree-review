@@ -30,7 +30,7 @@ import {
   type SessionOverview,
   type WorktreeInfo,
 } from './types.js';
-import { applyPluginUpdate, checkForUpdate } from './updater.js';
+import { applyPluginUpdate, checkForUpdate, readPluginVersion } from './updater.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://worktree-review/app.html';
@@ -212,10 +212,11 @@ function okResult(text: string, structuredContent?: Record<string, unknown>): Ca
 
 const { dataDir, htmlPath, pluginRoot } = parseCliArgs(process.argv.slice(2));
 ensureDir(dataDir);
+const pluginVersion = readPluginVersion(pluginRoot);
 
 const server = new McpServer({
   name: 'worktree-review',
-  version: '1.0.0',
+  version: pluginVersion,
 });
 
 // UI resource served fresh on each open (limit: 10 MiB, mime: text/html;profile=mcp-app)
