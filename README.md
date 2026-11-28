@@ -1,46 +1,55 @@
+<p align="center">
+  <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
+</p>
+
 # Antigravity Worktree Review (`worktree-review`)
 
-一个专为 **Antigravity App** 打造的 **MCP App** 侧边栏插件，用于在单个 Antigravity Session 中同时管理多个 Git 仓库与**非规范路径的自定义 `git worktree`**。
+An **MCP App** side-panel plugin for **Antigravity App** designed to inspect Git status, file diffs, and GitHub pull requests across multiple repositories and **custom-path `git worktree` directories** within a single Antigravity session.
 
-当你在同一个会话中跨越多个仓库工作，或者把 `git worktree` 创建在 Antigravity 默认约定目录之外时，原生 **Review** 面板往往无法捕获这些目录的改动。**Worktree Review** 挂载在会话右上角 **Overview > Plugins > Worktree Review**（以及侧边栏 `+` 菜单），自动追踪当前 Session 触达的所有真实 Worktree 路径，提供统一的多仓 Diff 查看、Git 操作与 GitHub PR 状态展示。
-
----
-
-## 核心特性
-
-- **三层自动探测非规范路径 Worktree**
-  1. **实时 Lifecycle Hooks（`SessionStart` / `PostToolUse` / `Stop`）**：毫秒级记录文件编辑、读写及终端命令中出现的工作目录（`cd`、`git -C`、`git worktree add` 等），不阻塞 Agent 主循环。
-  2. **Session Transcript 回溯**：自动解析会话历史 `transcript.jsonl`，补充安装插件前的历史会话记录与对话中提到的路径。
-  3. **显式固定（Pin）与规则协同**：内置 Agent 规则提示（`rules/AGENTS.md`）+ 面板底部 **`Add Worktree Manually`** 入口，支持随时手动绑定任意自定义路径，并自动识别 linked worktree（`worktree` / `main repo` 标签）与所属主仓库名。
-- **多仓库 & Worktree 聚合看板**
-  - 默认自动校准并显示当前最新活跃 Session，顶部支持按项目切换会话并通过 **`Refresh`** 手动刷新与重新校准当前 Session；
-  - 每个仓库默认折叠为单行紧凑视图（`repo name` + `worktree`/`main repo` + `+/-`），点击仓库名即可展开完整详情、操作区与文件列表；
-  - 分支旁实时显示文件级 Git 状态胶囊（`staged`、`unstaged`、`untracked`、`conflict`）、Upstream `↑ahead ↓behind` 与 `+added -deleted` 统计；
-  - 支持 **`Uncommitted`**（Staged / Changes / Untracked，支持折叠）与 **`Branch`**（基于 `merge-base` 对比主干分支）模式切换。
-- **GitHub PR 状态集成**
-  - 通过本地 `gh` CLI 异步拉取每个 repo 当前分支的 PR 编号、状态（Open / Draft / Merged / Closed）、CI Checks 通过率与 Review 结论；点击胶囊即可在浏览器打开对应 PR。
-- **完整交互式 Git 操作与代码 Review**
-  - 单文件 / 全量 **Stage / Unstage**、带二次确认的 **Discard**、支持 Include unstaged 与 Amend 的 **Commit**、**Push**（自动处理首次 `-u origin <branch>`）、**Pull** 与常用 **Actions** 菜单；
-  - **Stacked / Split** 双视图 Diff 查看器，支持一键在 Antigravity 原生侧边栏编辑器中打开源文件（`Open ↗`）；
-  - 支持在 Diff 任意行添加 **行级 Review 评论**，一键 **Attach to Prompt**（挂载到下一条消息上下文）或 **Send to Chat** 直接发给 Agent 修改。
+When working across multiple repos in one conversation—or creating `git worktree` checkouts outside Antigravity's default conventions—the built-in Review panel often misses those directories. **Worktree Review** integrates into **Overview > Plugins > Worktree Review** (and the side-panel `+` menu), automatically discovers all worktrees touched by the active session, and delivers a unified Git & PR review workflow.
 
 ---
 
-## 最方便的三种安装方法
+## Key Features
 
-> **环境要求**：Antigravity App（`v2.34.0+`）、Node.js `>= 20`、`git`；如需显示 GitHub PR 状态，需安装并登录 [`gh` CLI](https://cli.github.com/)（`gh auth login`）。
+- **Three-Layer Automatic Worktree Discovery**
+  1. **Real-Time Lifecycle Hooks (`SessionStart` / `PostToolUse` / `Stop`)**: Captures file edits, reads, writes, and shell working directories (`cd`, `git -C`, `git worktree add`, etc.) with millisecond overhead without blocking the agent loop.
+  2. **Session Transcript Backfill**: Parses historical `transcript.jsonl` records so prior worktrees and paths referenced in the conversation are surfaced immediately.
+  3. **Agent Collaboration (`rules/AGENTS.md` + `register_worktrees`)**: Automatically instructs agents to register newly created or non-standard Git worktree paths as soon as they are used.
 
-### 方式一：一键脚本安装（最推荐）
+- **Layered Multi-Repo & Worktree Dashboard**
+  - Auto-selects the latest active session and groups sessions by project (`●` indicates actively running sessions), with a **`Refresh`** button to rescan status, PRs, and active session alignment.
+  - **Compact Collapsed Rows by Default**: Shows repo name, `worktree` / `main repo` badge, compact color-coded GitHub PR pill (`#143` for Open / Merged / Closed / Draft), and non-zero `+added -deleted` stats—click any row or **`Expand All` / `Collapse All`** in the header to inspect details.
+  - **Clean Expanded Layout**: Displays `~`-abbreviated click-to-copy full worktree paths, branch status (`↑ahead ↓behind`), PR status with CI check counts and review decisions (click to open on GitHub), conflict alerts, and direct **`Pull` / `Actions ▾`** controls.
+  - **Diff Mode Switcher**: Use the top-right hamburger menu to switch between **`Uncommitted`** (working tree vs. `HEAD`, showing a `staged (N)` group when staged changes exist) and **`Branch`** (working tree vs. `merge-base` of the base branch).
+  - **Antigravity-Style File-Type Icons**: Recognizes file types (TypeScript, React, JavaScript, Markdown, Go, Python, Rust, Protobuf/IDL, JSON, Shell, SQL, Docker, Git, config, images, etc.) cleanly without noisy status letter tags.
 
-在终端直接运行以下命令，自动克隆仓库到 `~/.gemini/config/plugins/worktree-review`、安装依赖并构建前端单文件包：
+- **Interactive Git Workflows & 2-Tier Diff Viewer**
+  - Supports **Stage All / Unstage All**, **Commit** (with optional *Include unstaged* and *Amend*), **Push**, **Pull**, **Pull (Rebase)**, **Fetch**, **Merge base branch**, **Abort Merge**, **Stash / Pop Stash**, and **Pin / Ignore** via the card **`Actions ▾`** menu.
+  - Clean 2-tier **Stacked / Split** diff viewer displaying repo breadcrumb navigation, **`Open ↗`** (opens the source file in Antigravity's native side editor), human-readable **`Lines X–Y`** hunk separators (with raw Git `@@ ... @@` on hover), and color-coded `+`/`-` prefixes.
+  - Hover any diff line and click **`+`** to write **inline review comments**, then click **Attach to Prompt** or **Send to Chat** in the comment tray to hand feedback directly back to the agent.
+
+- **Silent Self-Update Checker**
+  - Automatically checks the plugin repository in the background when opening the panel, returning to the tab, or clicking **`Refresh`**.
+  - A subtle bottom-left capsule displays **`up to date`** normally and switches to a clickable **`↑ update`** pill whenever upstream commits are available (`git pull --ff-only` + automatic rebuild).
+
+---
+
+## Installation
+
+> **Requirements**: Antigravity App (`v2.34.0+`), Node.js `>= 20`, and `git`. Displaying GitHub PR badges also requires [`gh` CLI](https://cli.github.com/) (`gh auth login`).
+
+### Option 1: One-Line Installer (Recommended)
+
+Run the following command in your terminal to clone into `~/.gemini/config/plugins/worktree-review`, install dependencies, and build both the MCP server and single-file UI bundle:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/sleep9ull/antigravity-worktree-review/main/install.sh | bash
 ```
 
-> 重复运行同一条命令即可更新到最新版本并重新构建。
+> Re-running the same command pulls the latest changes and rebuilds.
 
-### 方式二：手动克隆安装
+### Option 2: Manual Clone
 
 ```bash
 git clone https://github.com/sleep9ull/antigravity-worktree-review.git ~/.gemini/config/plugins/worktree-review
@@ -48,9 +57,7 @@ cd ~/.gemini/config/plugins/worktree-review
 npm run setup
 ```
 
-### 方式三：本地开发模式（Clone 到开发目录并软链）
-
-如果你希望把源码放在自己的开发目录持续修改、提交 PR，同时让 Antigravity 实时生效：
+### Option 3: Local Development (Symlinked Clone)
 
 ```bash
 git clone https://github.com/sleep9ull/antigravity-worktree-review.git
@@ -61,57 +68,67 @@ npm run link:plugin
 
 ---
 
-## 使用指南
+## Usage
 
-1. **打开面板**：在 Antigravity 对话右上角点击 **Overview > Plugins > Worktree Review**（或点击侧边栏标签页右侧的 **`+`** 菜单选择 **Worktree Review**），也可以在对话中直接让 Agent 打开（例如输入 `用 Worktree Review 查看当前 session 的改动`）。
-2. **切换与手动添加 Worktree**：
-   - 打开或点击 **`Refresh`** 时会自动定位最新活跃 Session；也可通过顶部下拉框切换任意历史或运行中的 Session。
-   - 如果某个自定义目录尚未被自动捕获，点击右下角 **`Add Worktree Manually`** 粘贴路径即可立即绑定。
-3. **行级评论联动**：在任意文件的 Diff 中悬停代码行点击 `+` 写下反馈，底部浮栏可选择 **Attach to Prompt** 附着到输入框，或 **Send to Chat** 直接发送给 Agent 执行修改。
-
-> **提示**：如果是首次安装且 Antigravity 已经在运行，在 **Customizations > Installed > Worktree Review > MCP** 中点击 **Restart**（或新开会话）即可立即生效。
+1. **Open the Panel**: Open **Overview > Plugins > Worktree Review** from the top-right of a conversation, pick **Worktree Review** from the side-panel **`+`** menu, or ask the agent to open it.
+2. **Switch Sessions & Diff Mode**:
+   - The active session is selected automatically on open and **`Refresh`**; switch sessions via the top dropdown.
+   - Toggle **`Uncommitted`** / **`Branch`** diff mode from the hamburger menu (`≡`), and click any repo row or **`Expand All` / `Collapse All`** to inspect changed files.
+3. **Inspect Diffs & Send Feedback**:
+   - Click any file row to open its diff viewer (`Stacked` or `Split`), use **`Open ↗`** to jump to the native file tab, or add line-level comments (`Attach to Prompt` / `Send to Chat`).
+4. **Stay Up to Date**:
+   - When updates exist, click **`↑ update`** in the bottom-left capsule. If backend server files changed, restart the MCP server under **Customizations > Installed > Worktree Review > MCP > Restart** and reopen the panel.
 
 ---
 
-## 目录结构与开发调试
+## Project Structure & Development
 
 ```text
 antigravity-worktree-review/
-├── plugin.json             # Antigravity 插件元信息
-├── mcp_config.json         # stdio MCP Server 配置
-├── hooks.json              # SessionStart / PostToolUse / Stop 生命周期钩子
-├── install.sh              # 一键安装 / 更新脚本
-├── assets/logo.svg         # 插件图标
-├── rules/AGENTS.md         # 引导 Agent 协同登记自定义 worktree 的规则
-├── scripts/track-hook.ts   # 零依赖毫秒级 Hook 记录器 (TypeScript)
-├── server/                 # TypeScript MCP Server（探测、Git、gh PR、状态持久化）
-├── web/                    # React + Vite + vite-plugin-singlefile 单文件 MCP App UI
-├── dist/                   # tsc 编译输出（MCP Server 与 Hook 入口）
-└── test/                   # TypeScript 端到端集成测试（真实多仓库 + 独立路径 worktree + MCP stdio）
+├── plugin.json                         # Antigravity plugin manifest
+├── mcp_config.json                     # stdio MCP Server config
+├── hooks.json                          # SessionStart / PostToolUse / Stop lifecycle hooks
+├── install.sh                          # One-line install / update script
+├── assets/logo.svg                     # Plugin icon
+├── rules/AGENTS.md                     # Agent rules for multi-repo & custom worktree registration
+├── scripts/track-hook.ts               # Lightweight lifecycle hook logger (TypeScript)
+├── server/                             # MCP Server (discovery, git, gh PR, updater, storage)
+├── web/                                # React + Vite + vite-plugin-singlefile UI bundle
+│   └── src/components/
+│       ├── HeaderBar.tsx
+│       ├── WorktreeCard.tsx
+│       ├── FileTypeIcon.tsx
+│       ├── DiffViewer.tsx
+│       └── CommentTray.tsx
+├── dist/                               # Compiled server & hook output (`tsc`)
+└── test/                               # End-to-end integration tests (real multi-repo + MCP stdio)
 ```
 
-常用开发命令：
+Common development scripts:
 
 ```bash
-# 全量类型检查（后端 + 前端）
+# Typecheck backend + frontend
 npm run typecheck
 
-# 全量构建（后端 TS -> dist/ + 前端 bundle -> web/dist/app.html）
+# Full build (server TS -> dist/ + single-file UI -> web/dist/app.html)
 npm run build
 
-# 仅重新编译前端单文件 bundle (web/dist/app.html)
+# Rebuild frontend single-file bundle only
 npm run build:web
 
-# 运行端到端集成测试
+# Rebuild server TypeScript only
+npm run build:server
+
+# Run end-to-end integration tests
 npm test
 ```
 
-- **UI 热更新**：MCP Server 每次打开视图都会实时读取 `web/dist/app.html`，修改前端后只需执行 `npm run build:web` 并关闭重开侧边栏 Tab 即可生效，无需重启 Server。
-- **Server 热更新**：修改 `server/` 代码后执行 `npm run build:server`，再在 Antigravity 的 **Customizations > Installed > Worktree Review > MCP > ⋮ > Restart** 重启 MCP Server 即可。
+- **UI Hot Reload**: The MCP server reads `web/dist/app.html` dynamically on every panel open—after `npm run build:web`, simply close and reopen the Worktree Review tab.
+- **Server Reload**: After `npm run build:server` (or `npm run build`), restart the server via **Customizations > Installed > Worktree Review > MCP > Restart**.
 
 ---
 
-## 卸载
+## Uninstall
 
 ```bash
 rm -rf ~/.gemini/config/plugins/worktree-review
