@@ -15,6 +15,8 @@ import type {
   FileDiffPayload,
   FileEntry,
   GitActionType,
+  PluginUpdateApplyResult,
+  PluginUpdateInfo,
   PrLookupResult,
   ReviewComment,
   SessionItem,
@@ -123,6 +125,10 @@ export const App: React.FC = () => {
   const [manualPathInput, setManualPathInput] = useState('');
   const [addingWorktree, setAddingWorktree] = useState(false);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
+  const [updateInfo, setUpdateInfo] = useState<PluginUpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updatingPlugin, setUpdatingPlugin] = useState(false);
+  const [upToDateFlash, setUpToDateFlash] = useState(false);
 
   useEffect(() => {
     setExpandedPaths(new Set());
@@ -131,6 +137,8 @@ export const App: React.FC = () => {
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const receivedToolResultRef = useRef(false);
+  const autoCheckedUpdateRef = useRef(false);
+  const upToDateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const fetchPrs = useCallback(async (worktrees: SessionOverview['worktrees'], forceRefresh = false) => {
     if (!worktrees || worktrees.length === 0) {
@@ -605,6 +613,105 @@ export const App: React.FC = () => {
     setBanner({ kind: 'info', text: 'Sent review comments to conversation.' });
   };
 
+  useEffect(() => {
+    return () => {
+      if (upToDateTimerRef.current) {
+        clearTimeout(upToDateTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleCheckUpdate = useCallback(async (silent = false) => {
+    if (!silent) {
+      setCheckingUpdate(true);
+      setUpToDateFlash(false);
+    }
+    try {
+      const app = getMcpApp();
+      const res = await app.callServerTool({
+        name: 'app_check_update',
+        arguments: {},
+      });
+      const sc = res.structuredContent as { update?: PluginUpdateInfo } | undefined;
+      const update = sc?.update;
+      if (update) {
+        if (!silent || update.hasUpdate) {
+          setUpdateInfo(update);
+        }
+        if (!silent && update.status === 'up_to_date') {
+          if (upToDateTimerRef.current) {
+            clearTimeout(upToDateTimerRef.current);
+          }
+          setUpToDateFlash(true);
+          upToDateTimerRef.current = setTimeout(() => {
+            setUpToDateFlash(false);
+            upToDateTimerRef.current = null;
+          }, 3500);
+        } else if (!silent && (update.status === 'error' || update.status === 'unsupported')) {
+          setBanner({
+            kind: 'error',
+            text: update.message || 'Failed to check for updates.',
+          });
+        }
+      }
+    } catch (err) {
+      if (!silent) {
+        setBanner({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'Failed to check for updates.',
+        });
+      }
+    } finally {
+      if (!silent) {
+        setCheckingUpdate(false);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!connected || autoCheckedUpdateRef.current) return;
+    autoCheckedUpdateRef.current = true;
+    void handleCheckUpdate(true);
+  }, [connected, handleCheckUpdate]);
+
+  const handleApplyUpdate = useCallback(async () => {
+    setUpdatingPlugin(true);
+    try {
+      const app = getMcpApp();
+      const res = await app.callServerTool({
+        name: 'app_apply_update',
+        arguments: {},
+      });
+      const sc = res.structuredContent as { result?: PluginUpdateApplyResult } | undefined;
+      const result = sc?.result;
+      if (result?.ok) {
+        setUpdateInfo({
+          status: 'up_to_date',
+          hasUpdate: false,
+          behindCount: 0,
+          localSha: result.currentSha,
+          remoteSha: result.currentSha,
+          branch: updateInfo?.branch ?? 'main',
+          remoteRef: updateInfo?.remoteRef ?? 'origin/main',
+          message: result.message,
+        });
+        setBanner({ kind: 'info', text: result.message });
+      } else {
+        setBanner({
+          kind: 'error',
+          text: result?.message || 'Update failed.',
+        });
+      }
+    } catch (err) {
+      setBanner({
+        kind: 'error',
+        text: err instanceof Error ? err.message : 'Update failed.',
+      });
+    } finally {
+      setUpdatingPlugin(false);
+    }
+  }, [updateInfo]);
+
   const worktrees = useMemo(() => overview?.worktrees ?? [], [overview]);
 
   const allExpanded =
@@ -754,6 +861,38 @@ export const App: React.FC = () => {
           </form>
         ) : (
           <div className="app-footer-row">
+            {updateInfo?.hasUpdate ? (
+              <button
+                type="button"
+                className="footer-update-btn"
+                disabled={updatingPlugin}
+                onClick={() => void handleApplyUpdate()}
+                title={
+                  updateInfo.latestCommitSubject
+                    ? `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}: ${updateInfo.latestCommitSubject}`
+                    : `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}`
+                }
+              >
+                {updatingPlugin ? 'Updating…' : '⬆️ Update'}
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="footer-link-btn"
+                disabled={checkingUpdate}
+                onClick={() => void handleCheckUpdate(false)}
+                title={
+                  updateInfo?.message ||
+                  'Check GitHub repository for Worktree Review updates'
+                }
+              >
+                {checkingUpdate
+                  ? 'Checking…'
+                  : upToDateFlash
+                    ? 'Up to date'
+                    : 'Check Updates'}
+              </button>
+            )}
             <button
               type="button"
               className="footer-link-btn"

@@ -148,3 +148,27 @@ export interface ReviewComment {
   lineContent: string;
   comment: string;
 }
+
+export type PluginUpdateStatus = 'up_to_date' | 'update_available' | 'unsupported' | 'error';
+
+export interface PluginUpdateInfo {
+  status: PluginUpdateStatus;
+  hasUpdate: boolean;
+  behindCount: number;
+  localSha: string;
+  remoteSha: string;
+  branch: string;
+  remoteRef: string;
+  latestCommitSubject?: string;
+  dirty?: boolean;
+  message?: string;
+}
+
+export interface PluginUpdateApplyResult {
+  ok: boolean;
+  updated: boolean;
+  previousSha: string;
+  currentSha: string;
+  serverChanged: boolean;
+  message: string;
+}

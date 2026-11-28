@@ -19,6 +19,8 @@ import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import {
   type FileDiffPayload,
   isRecord,
+  type PluginUpdateApplyResult,
+  type PluginUpdateInfo,
   type SessionItem,
   type SessionOverview,
   type UiPrefs,
@@ -89,6 +91,20 @@ function getSavedPrefs(res: unknown): UiPrefs {
   const prefs = getStructuredField(res, 'prefs');
   assert.ok(typeof prefs.diffLayout === 'string', 'prefs.diffLayout must be a string');
   return prefs as unknown as UiPrefs;
+}
+
+function getUpdateInfo(res: unknown): PluginUpdateInfo {
+  const update = getStructuredField(res, 'update');
+  assert.ok(typeof update.status === 'string', 'update.status must be a string');
+  assert.ok(typeof update.hasUpdate === 'boolean', 'update.hasUpdate must be a boolean');
+  return update as unknown as PluginUpdateInfo;
+}
+
+function getUpdateApplyResult(res: unknown): PluginUpdateApplyResult {
+  const result = getStructuredField(res, 'result');
+  assert.ok(typeof result.ok === 'boolean', 'result.ok must be a boolean');
+  assert.ok(typeof result.updated === 'boolean', 'result.updated must be a boolean');
+  return result as unknown as PluginUpdateApplyResult;
 }
 
 function firstText(res: unknown): string {
@@ -386,10 +402,37 @@ async function run(): Promise<void> {
     utimesSync(otherAnnPath, nowSec - 5, nowSec - 5);
     utimesSync(convAnnPath, nowSec, nowSec);
 
+    // Setup isolated bare remote + upstream + plugin clone to test app_check_update / app_apply_update
+    const pluginRemote = join(tmpRoot, 'plugin-remote.git');
+    const pluginUpstream = join(tmpRoot, 'plugin-upstream');
+    const pluginClone = join(tmpRoot, 'plugin-clone');
+    git(tmpRoot, ['init', '--bare', '-b', 'main', pluginRemote]);
+    mkdirSync(pluginUpstream, { recursive: true });
+    git(pluginUpstream, ['init', '-b', 'main']);
+    writeFileSync(
+      join(pluginUpstream, 'package.json'),
+      JSON.stringify({
+        name: 'plugin-test',
+        scripts: {
+          build: `node -e "require('node:fs').writeFileSync('built.marker', 'ok')"`,
+        },
+      }),
+    );
+    git(pluginUpstream, ['add', '-A']);
+    git(pluginUpstream, ['commit', '-m', 'init plugin']);
+    git(pluginUpstream, ['remote', 'add', 'origin', pluginRemote]);
+    git(pluginUpstream, ['push', '-u', 'origin', 'main']);
+    git(tmpRoot, ['clone', pluginRemote, pluginClone]);
+
     // 5. Connect real MCP Client over stdio to dist/server/index.js
     const transport = new StdioClientTransport({
       command: 'node',
-      args: [SERVER_SCRIPT, `--data-dir=${dataDir}`, `--html=${HTML_PATH}`],
+      args: [
+        SERVER_SCRIPT,
+        `--data-dir=${dataDir}`,
+        `--html=${HTML_PATH}`,
+        `--plugin-root=${pluginClone}`,
+      ],
       env: {
         ...process.env,
         PLUGIN_DATA: dataDir,
@@ -770,6 +813,62 @@ async function run(): Promise<void> {
     assert.equal(savedPrefs.diffLayout, 'split');
     assert.equal(savedPrefs.followLatest, false);
     console.log('[ok] Worktree pin/ignore & preference persistence verified');
+
+    // Plugin update checker & self-update (using isolated local bare remote)
+    const initialCheckRes = await client.callTool({
+      name: 'app_check_update',
+      arguments: {},
+    });
+    const initialUpdate = getUpdateInfo(initialCheckRes);
+    assert.equal(initialUpdate.status, 'up_to_date');
+    assert.equal(initialUpdate.hasUpdate, false);
+    assert.equal(initialUpdate.behindCount, 0);
+
+    mkdirSync(join(pluginUpstream, 'web', 'src'), { recursive: true });
+    writeFileSync(join(pluginUpstream, 'web', 'src', 'fake.ts'), 'export const v = 2;\n');
+    git(pluginUpstream, ['add', '-A']);
+    git(pluginUpstream, ['commit', '-m', 'ui: update fake frontend']);
+    git(pluginUpstream, ['push', 'origin', 'main']);
+
+    const availCheckRes = await client.callTool({
+      name: 'app_check_update',
+      arguments: {},
+    });
+    const availUpdate = getUpdateInfo(availCheckRes);
+    assert.equal(availUpdate.status, 'update_available');
+    assert.equal(availUpdate.hasUpdate, true);
+    assert.equal(availUpdate.behindCount, 1);
+    assert.equal(availUpdate.latestCommitSubject, 'ui: update fake frontend');
+
+    const dirtyMarker = join(pluginClone, 'dirty.txt');
+    writeFileSync(dirtyMarker, 'uncommitted local edit\n');
+    const dirtyApplyRes = await client.callTool({
+      name: 'app_apply_update',
+      arguments: {},
+    });
+    const dirtyApply = getUpdateApplyResult(dirtyApplyRes);
+    assert.equal(dirtyApply.ok, false);
+    assert.equal(dirtyApply.updated, false);
+    rmSync(dirtyMarker, { force: true });
+
+    const applyRes = await client.callTool({
+      name: 'app_apply_update',
+      arguments: {},
+    });
+    const applyResult = getUpdateApplyResult(applyRes);
+    assert.equal(applyResult.ok, true);
+    assert.equal(applyResult.updated, true);
+    assert.equal(applyResult.serverChanged, false);
+    assert.ok(existsSync(join(pluginClone, 'built.marker')), 'Update must run npm run build');
+
+    const finalCheckRes = await client.callTool({
+      name: 'app_check_update',
+      arguments: {},
+    });
+    const finalUpdate = getUpdateInfo(finalCheckRes);
+    assert.equal(finalUpdate.status, 'up_to_date');
+    assert.equal(finalUpdate.hasUpdate, false);
+    console.log('[ok] Plugin update checker & self-update verified');
 
     console.log('\nALL INTEGRATION TESTS PASSED');
   } finally {

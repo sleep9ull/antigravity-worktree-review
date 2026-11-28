@@ -1116,8 +1116,9 @@ textarea {
 
 .app-footer-row {
   display: flex;
-  justify-content: flex-end;
+  justify-content: space-between;
   align-items: center;
+  gap: 8px;
 }
 
 .footer-link-btn {
@@ -1130,7 +1131,38 @@ textarea {
   transition: color 0.12s ease;
 }
 
-.footer-link-btn:hover {
+.footer-link-btn:hover:not(:disabled) {
   color: var(--text-primary);
   text-decoration: underline;
+}
+
+.footer-link-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+  text-decoration: none;
+}
+
+.footer-update-btn {
+  border: 1px solid rgba(59, 130, 246, 0.35);
+  background: var(--bg-info);
+  color: var(--text-info);
+  padding: 2px 8px;
+  border-radius: 5px;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: filter 0.12s ease, opacity 0.12s ease;
+}
+
+.footer-update-btn:hover:not(:disabled) {
+  filter: brightness(0.95);
+}
+
+.footer-update-btn:disabled {
+  opacity: 0.65;
+  cursor: not-allowed;
 }

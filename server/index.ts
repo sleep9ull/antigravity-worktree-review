@@ -30,6 +30,7 @@ import {
   type SessionOverview,
   type WorktreeInfo,
 } from './types.js';
+import { applyPluginUpdate, checkForUpdate } from './updater.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://worktree-review/app.html';
@@ -39,12 +40,15 @@ const GIT_CONCURRENCY = 6;
 interface CliArgs {
   dataDir: string;
   htmlPath: string;
+  pluginRoot: string;
 }
 
 function parseCliArgs(argv: readonly string[]): CliArgs {
   let dataDir = process.env.PLUGIN_DATA || defaultDataDir();
   let htmlPath =
     process.env.WORKTREE_REVIEW_HTML || join(__dirname, '..', '..', 'web', 'dist', 'app.html');
+  let pluginRoot =
+    process.env.WORKTREE_REVIEW_PLUGIN_ROOT || join(__dirname, '..', '..');
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -58,10 +62,15 @@ function parseCliArgs(argv: readonly string[]): CliArgs {
       if (val) htmlPath = val;
     } else if (arg === '--html' && argv[i + 1]) {
       htmlPath = argv[++i];
+    } else if (arg.startsWith('--plugin-root=')) {
+      const val = arg.slice('--plugin-root='.length).trim();
+      if (val) pluginRoot = val;
+    } else if (arg === '--plugin-root' && argv[i + 1]) {
+      pluginRoot = argv[++i];
     }
   }
 
-  return { dataDir, htmlPath };
+  return { dataDir, htmlPath, pluginRoot };
 }
 
 async function mapConcurrent<T, R>(
@@ -201,7 +210,7 @@ function okResult(text: string, structuredContent?: Record<string, unknown>): Ca
   };
 }
 
-const { dataDir, htmlPath } = parseCliArgs(process.argv.slice(2));
+const { dataDir, htmlPath, pluginRoot } = parseCliArgs(process.argv.slice(2));
 ensureDir(dataDir);
 
 const server = new McpServer({
@@ -570,6 +579,36 @@ server.registerTool(
   async (patch) => {
     const prefs = updateUiPrefs(dataDir, patch);
     return okResult('Saved preferences.', { prefs });
+  },
+);
+
+// 10. App-only: check remote for plugin updates
+server.registerTool(
+  'app_check_update',
+  {
+    title: 'Check Plugin Updates',
+    description: 'Internal app tool to check whether the Worktree Review plugin repository has upstream updates.',
+    inputSchema: {},
+    _meta: APP_ONLY,
+  },
+  async () => {
+    const update = await checkForUpdate(pluginRoot);
+    return okResult(update.message || 'Checked for updates.', { update });
+  },
+);
+
+// 11. App-only: pull and rebuild plugin updates
+server.registerTool(
+  'app_apply_update',
+  {
+    title: 'Apply Plugin Update',
+    description: 'Internal app tool to pull upstream updates and rebuild Worktree Review.',
+    inputSchema: {},
+    _meta: APP_ONLY,
+  },
+  async () => {
+    const result = await applyPluginUpdate(pluginRoot);
+    return okResult(result.message, { result });
   },
 );
 
