@@ -24,13 +24,13 @@ import {
 } from './storage.mjs';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const APP_URI = 'ui://multi-git/app.html';
+const APP_URI = 'ui://worktree-review/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
 const GIT_CONCURRENCY = 6;
 
 function parseCliArgs(argv) {
   let dataDir = process.env.PLUGIN_DATA || defaultDataDir();
-  let htmlPath = process.env.MULTI_GIT_HTML || join(__dirname, '..', 'web', 'dist', 'app.html');
+  let htmlPath = process.env.WORKTREE_REVIEW_HTML || join(__dirname, '..', 'web', 'dist', 'app.html');
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -142,10 +142,10 @@ function extractMetaConversationId(extra) {
 
 function formatOverviewText(overview) {
   if (!overview.conversationId) {
-    return 'No Antigravity session detected yet. Open Multi Git in the side panel to select a session or add custom worktree paths.';
+    return 'No Antigravity session detected yet. Open Worktree Review in the side panel to select a session or add custom worktree paths.';
   }
   if (overview.worktrees.length === 0) {
-    return `Session ${overview.conversationId}: no Git worktrees discovered yet. Use register_worktrees or "+ Add Path" in the Multi Git panel to attach custom worktree directories.`;
+    return `Session ${overview.conversationId}: no Git worktrees discovered yet. Use register_worktrees or "Add Worktree Manually" in the Worktree Review panel to attach custom worktree directories.`;
   }
   const lines = [
     `Session ${overview.conversationId} (${overview.diffMode} mode) — ${overview.totals.repos} repo(s), ${overview.totals.files} changed file(s), +${overview.totals.added} -${overview.totals.deleted}:`,
@@ -162,7 +162,7 @@ function formatOverviewText(overview) {
 
 function loadAppHtml(htmlPath) {
   if (!existsSync(htmlPath)) {
-    return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Multi Git UI bundle missing</h3><p>Expected HTML at: <code>${htmlPath}</code></p><p>Run <code>npm --prefix web run build</code> inside the plugin directory.</p></body></html>`;
+    return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Worktree Review UI bundle missing</h3><p>Expected HTML at: <code>${htmlPath}</code></p><p>Run <code>npm --prefix web run build</code> inside the plugin directory.</p></body></html>`;
   }
   return readFileSync(htmlPath, 'utf8');
 }
@@ -178,16 +178,16 @@ const { dataDir, htmlPath } = parseCliArgs(process.argv.slice(2));
 ensureDir(dataDir);
 
 const server = new McpServer({
-  name: 'multi-git',
+  name: 'worktree-review',
   version: '1.0.0',
 });
 
 // UI resource served fresh on each open (limit: 10 MiB, mime: text/html;profile=mcp-app)
 server.registerResource(
-  'multi-git-app',
+  'worktree-review-app',
   APP_URI,
   {
-    title: 'Multi Git',
+    title: 'Worktree Review',
     description: 'Interactive multi-repository & custom worktree Git/PR inspector',
     mimeType: APP_MIME,
     _meta: {
@@ -214,11 +214,11 @@ server.registerResource(
 
 // 1. Primary UI entrypoint tool (Model + App)
 server.registerTool(
-  'open_multi_git',
+  'open_worktree_review',
   {
-    title: 'Multi Git',
+    title: 'Worktree Review',
     description:
-      'Open the Multi Git side-panel viewer to inspect Git status, diffs, and GitHub PRs across all repositories and custom worktree paths touched in a session.',
+      'Open the Worktree Review side-panel viewer to inspect Git status, diffs, and GitHub PRs across all repositories and custom worktree paths touched in a session.',
     inputSchema: {
       conversation_id: z
         .string()
@@ -238,7 +238,7 @@ server.registerTool(
         resourceUri: APP_URI,
       },
       'com.google.antigravity/ui': {
-        entrypoints: [{ type: 'aux_pane', title: 'Multi Git' }],
+        entrypoints: [{ type: 'aux_pane', title: 'Worktree Review' }],
       },
     },
   },
@@ -285,7 +285,7 @@ server.registerTool(
   {
     title: 'Register Worktrees',
     description:
-      'Pin one or more custom Git worktree or repository directory paths to an Antigravity session so Multi Git tracks them.',
+      'Pin one or more custom Git worktree or repository directory paths to an Antigravity session so Worktree Review tracks them.',
     inputSchema: {
       paths: z
         .array(z.string())
@@ -541,4 +541,4 @@ server.registerTool(
 
 const transport = new StdioServerTransport();
 await server.connect(transport);
-console.error(`[multi-git] MCP server started (dataDir=${dataDir})`);
+console.error(`[worktree-review] MCP server started (dataDir=${dataDir})`);

@@ -769,7 +769,7 @@ export async function runGitAction({
       };
     }
     case 'stash': {
-      const res = await runGit(['stash', 'push', '-u', '-m', 'multi-git stash'], root);
+      const res = await runGit(['stash', 'push', '-u', '-m', 'worktree-review stash'], root);
       if (!res.ok) throw new Error(res.stderr || res.stdout || 'git stash push failed');
       return { ok: true, message: res.stdout.trim() || 'Stashed working tree changes' };
     }

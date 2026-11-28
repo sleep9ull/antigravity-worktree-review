@@ -38,7 +38,7 @@ function git(cwd, args) {
 }
 
 async function run() {
-  const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'multi-git-test-')));
+  const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'worktree-review-test-')));
   const dataDir = join(tmpRoot, 'plugin-data');
   const appDataDir = join(tmpRoot, 'app-data');
   const configDir = join(tmpRoot, 'config');
@@ -309,26 +309,26 @@ async function run() {
     assert.ok(caps?.resources, 'Server must advertise resources capability');
 
     const toolsRes = await client.listTools();
-    const openTool = toolsRes.tools.find((t) => t.name === 'open_multi_git');
-    assert.ok(openTool, 'open_multi_git missing from tools/list');
-    assert.equal(openTool._meta?.ui?.resourceUri, 'ui://multi-git/app.html');
+    const openTool = toolsRes.tools.find((t) => t.name === 'open_worktree_review');
+    assert.ok(openTool, 'open_worktree_review missing from tools/list');
+    assert.equal(openTool._meta?.ui?.resourceUri, 'ui://worktree-review/app.html');
     assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.type, 'aux_pane');
     const appOverviewTool = toolsRes.tools.find((t) => t.name === 'app_get_session_overview');
     assert.deepEqual(appOverviewTool?._meta?.ui?.visibility, ['app']);
     console.log(`[ok] MCP tools/list metadata verified (${toolsRes.tools.length} tools)`);
 
-    const resRead = await client.readResource({ uri: 'ui://multi-git/app.html' });
+    const resRead = await client.readResource({ uri: 'ui://worktree-review/app.html' });
     assert.equal(resRead.contents[0].mimeType, 'text/html;profile=mcp-app');
     assert.ok(resRead.contents[0].text.includes('<!doctype html>') || resRead.contents[0].text.includes('<html'));
-    console.log('[ok] MCP resources/read ui://multi-git/app.html verified');
+    console.log('[ok] MCP resources/read ui://worktree-review/app.html verified');
 
     // Manual launch with empty {} must select most recently viewed session (convId), not convOtherRunning
-    const emptyLaunch = await client.callTool({ name: 'open_multi_git', arguments: {} });
-    assert.ok(!emptyLaunch.isError, 'open_multi_git({}) must succeed');
+    const emptyLaunch = await client.callTool({ name: 'open_worktree_review', arguments: {} });
+    assert.ok(!emptyLaunch.isError, 'open_worktree_review({}) must succeed');
     assert.equal(
       emptyLaunch.structuredContent?.overview?.conversationId,
       convId,
-      'open_multi_git({}) must auto-select the most recently viewed session',
+      'open_worktree_review({}) must auto-select the most recently viewed session',
     );
     assert.ok(emptyLaunch.structuredContent?.overview?.worktrees?.length >= 2, 'Expected >=2 worktrees on auto-selected session');
 

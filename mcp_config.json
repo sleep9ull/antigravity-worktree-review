@@ -1,6 +1,6 @@
 {
   "mcpServers": {
-    "multi-git": {
+    "worktree-review": {
       "command": "node",
       "args": [
         "${PLUGIN_ROOT}/server/index.mjs",

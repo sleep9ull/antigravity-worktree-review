@@ -646,7 +646,7 @@ function parseTranscriptEntries(transcriptPath, forceRescan = false) {
       }
     }
   } catch (err) {
-    console.error('[multi-git] Failed to parse transcript:', err?.message || err);
+    console.error('[worktree-review] Failed to parse transcript:', err?.message || err);
   }
 
   if (transcriptCache.size > 50) {
@@ -856,7 +856,7 @@ async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []
     const childIds = new Set(childRows.map((r) => String(r.conversation_id || '')));
     return { rows, childIds, extraRows };
   } catch (err) {
-    console.error('[multi-git] Failed to read conversation_summaries.db:', err?.message || err);
+    console.error('[worktree-review] Failed to read conversation_summaries.db:', err?.message || err);
     return { rows: [], childIds: new Set(), extraRows: new Map() };
   } finally {
     if (db) {

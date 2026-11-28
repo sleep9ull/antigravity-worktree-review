@@ -21,7 +21,7 @@ function resolveDataDir() {
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim()) {
     return process.env.PLUGIN_DATA.trim();
   }
-  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'multi-git');
+  return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'worktree-review');
 }
 
 function cleanPathToken(raw) {

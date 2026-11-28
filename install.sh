@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-REPO_URL="https://github.com/sleep9ull/antigravity-multi-git.git"
+REPO_URL="https://github.com/sleep9ull/antigravity-worktree-review.git"
 PLUGINS_ROOT="${HOME}/.gemini/config/plugins"
-PLUGIN_DIR="${PLUGINS_ROOT}/multi-git"
+PLUGIN_DIR="${PLUGINS_ROOT}/worktree-review"
 
-log() { printf '[multi-git] %s\n' "$*"; }
-warn() { printf '[multi-git] WARNING: %s\n' "$*" >&2; }
-die() { printf '[multi-git] ERROR: %s\n' "$*" >&2; exit 1; }
+log() { printf '[worktree-review] %s\n' "$*"; }
+warn() { printf '[worktree-review] WARNING: %s\n' "$*" >&2; }
+die() { printf '[worktree-review] ERROR: %s\n' "$*" >&2; exit 1; }
 
 command -v git >/dev/null 2>&1 || die "git is required."
 command -v node >/dev/null 2>&1 || die "Node.js (>= 20) is required."
@@ -29,7 +29,7 @@ mkdir -p "${PLUGINS_ROOT}"
 if [ -L "${PLUGIN_DIR}" ] || [ -d "${PLUGIN_DIR}" ]; then
   if [ -d "${PLUGIN_DIR}/.git" ] || git -C "${PLUGIN_DIR}" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
     ORIGIN_URL="$(git -C "${PLUGIN_DIR}" remote get-url origin 2>/dev/null || true)"
-    if [[ "${ORIGIN_URL}" == *"sleep9ull/antigravity-multi-git"* ]]; then
+    if [[ "${ORIGIN_URL}" == *"sleep9ull/antigravity-worktree-review"* ]]; then
       if [ -z "$(git -C "${PLUGIN_DIR}" status --porcelain)" ]; then
         log "Updating existing installation at ${PLUGIN_DIR}..."
         git -C "${PLUGIN_DIR}" pull --ff-only
@@ -40,7 +40,7 @@ if [ -L "${PLUGIN_DIR}" ] || [ -d "${PLUGIN_DIR}" ]; then
       die "${PLUGIN_DIR} already exists and points to a different repository (${ORIGIN_URL}). Move or remove it first."
     fi
   else
-    die "${PLUGIN_DIR} already exists and is not a git clone of antigravity-multi-git. Please back it up or remove it first."
+    die "${PLUGIN_DIR} already exists and is not a git clone of antigravity-worktree-review. Please back it up or remove it first."
   fi
 elif [ -e "${PLUGIN_DIR}" ]; then
   die "${PLUGIN_DIR} already exists as a file. Please remove it first."
@@ -58,12 +58,12 @@ npm --prefix web run build
 if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
   curl -sf -H "Content-Type: application/json" \
     -H "x-codeium-csrf-token: ${ANTIGRAVITY_CSRF_TOKEN}" \
-    -d '{"serverName": "multi-git_multi-git"}' \
+    -d '{"serverName": "worktree-review_worktree-review"}' \
     "http://${ANTIGRAVITY_LS_ADDRESS}/exa.language_server_pb.LanguageServerService/RefreshMcpServers" >/dev/null 2>&1 || true
 fi
 
 echo ""
 log "Installation complete!"
-echo "  1. Open Antigravity App and click Overview > Plugins > Multi Git (or the '+' menu in the side panel)."
-echo "  2. If upgrading an already-running session, go to Customizations > Installed > Multi Git > MCP > Restart."
+echo "  1. Open Antigravity App and click Overview > Plugins > Worktree Review (or the '+' menu in the side panel)."
+echo "  2. If upgrading an already-running session, go to Customizations > Installed > Worktree Review > MCP > Restart."
 echo ""
