@@ -108,7 +108,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </button>
         </div>
 
-        <div className="segmented" role="group" aria-label="View mode" title="Switch card density between Normal and 2-line Minimal mode">
+        <div className="segmented" role="group" aria-label="View mode" title="Switch card density between Normal and 1-line Minimal mode">
           <button
             type="button"
             className={viewMode === 'normal' ? 'active' : ''}

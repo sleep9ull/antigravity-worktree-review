@@ -408,6 +408,34 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const isMinimal = viewMode === 'minimal';
   const showBody = isMinimal ? minimalExpanded : !collapsed;
 
+  const branchBadge = (
+    <span className="badge badge-branch" title={worktree.branch}>
+      <svg
+        width="12"
+        height="12"
+        viewBox="0 0 16 16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        style={{ flexShrink: 0 }}
+      >
+        <circle cx="4.5" cy="3.5" r="1.75" />
+        <circle cx="4.5" cy="12.5" r="1.75" />
+        <circle cx="11.5" cy="5.5" r="1.75" />
+        <path d="M4.5 5.25v5.5" />
+        <path d="M11.5 7.25c0 2.2-1.8 3.25-7 3.25" />
+      </svg>
+      <span className="wt-branch-label">
+        {worktree.branch}
+        {(worktree.ahead > 0 || worktree.behind > 0) &&
+          ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
+      </span>
+    </span>
+  );
+
   return (
     <section className={`wt-card ${isMinimal ? 'minimal' : ''}`}>
       <div className="wt-header">
@@ -424,63 +452,18 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               <span className="wt-repo-name">{worktree.repoName}</span>
             </button>
 
-            {worktree.exists &&
-              (worktree.isLinkedWorktree ? (
-                <span className="badge badge-wt" title="Git linked worktree">
-                  worktree
-                </span>
-              ) : (
-                <span className="badge badge-main-repo" title="Main repository working tree">
-                  main repo
-                </span>
-              ))}
-
-            {isMinimal && (
-              <>
-                <button
-                  type="button"
-                  className={`icon-btn wt-minimal-copy-btn ${copiedPath ? 'copied' : ''}`}
-                  onClick={handleCopyPath}
-                  title={
-                    copiedPath
-                      ? 'Copied path'
-                      : `Copy path: ${worktree.worktreePath}`
-                  }
-                  aria-label="Copy worktree path"
-                >
-                  {copiedPath ? (
-                    '✓'
-                  ) : (
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="1.4"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                    >
-                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-                      <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
-                    </svg>
-                  )}
-                </button>
-                <button
-                  type="button"
-                  className="badge badge-src wt-minimal-files-btn"
-                  disabled={worktree.files.length === 0}
-                  onClick={() => setMinimalExpanded((v) => !v)}
-                  title={
-                    worktree.files.length > 0
-                      ? 'Toggle changed files list'
-                      : 'No changed files'
-                  }
-                >
-                  {worktree.files.length} file{worktree.files.length === 1 ? '' : 's'}
-                </button>
-              </>
-            )}
+            {isMinimal
+              ? branchBadge
+              : worktree.exists &&
+                (worktree.isLinkedWorktree ? (
+                  <span className="badge badge-wt" title="Git linked worktree">
+                    worktree
+                  </span>
+                ) : (
+                  <span className="badge badge-main-repo" title="Main repository working tree">
+                    main repo
+                  </span>
+                ))}
           </div>
 
           <span className="file-stats" style={{ flexShrink: 0 }}>
@@ -521,228 +504,206 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
           </div>
         )}
 
-        <div className="wt-meta-row">
-          <div className="wt-meta-left">
-            <span className="badge badge-branch" title={worktree.branch}>
-              <svg
-                width="12"
-                height="12"
-                viewBox="0 0 16 16"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                aria-hidden="true"
-                style={{ flexShrink: 0 }}
-              >
-                <circle cx="4.5" cy="3.5" r="1.75" />
-                <circle cx="4.5" cy="12.5" r="1.75" />
-                <circle cx="11.5" cy="5.5" r="1.75" />
-                <path d="M4.5 5.25v5.5" />
-                <path d="M11.5 7.25c0 2.2-1.8 3.25-7 3.25" />
-              </svg>
-              <span className="wt-branch-label">
-                {worktree.branch}
-                {(worktree.ahead > 0 || worktree.behind > 0) &&
-                  ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
-              </span>
-            </span>
+        {!isMinimal && (
+          <div className="wt-meta-row">
+            <div className="wt-meta-left">
+              {branchBadge}
 
-            {worktree.exists &&
-              !worktree.error &&
-              (diffMode === 'uncommitted' ? (
-                <>
-                  {conflictedCount > 0 && (
-                    <span className="badge badge-git-conflict" title="Conflicted files">
-                      {conflictedCount} conflict{conflictedCount === 1 ? '' : 's'}
+              {worktree.exists &&
+                !worktree.error &&
+                (diffMode === 'uncommitted' ? (
+                  <>
+                    {conflictedCount > 0 && (
+                      <span className="badge badge-git-conflict" title="Conflicted files">
+                        {conflictedCount} conflict{conflictedCount === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {worktree.stagedCount > 0 && (
+                      <span className="badge badge-git-staged" title="Staged files">
+                        {worktree.stagedCount} staged
+                      </span>
+                    )}
+                    {worktree.unstagedCount > 0 && (
+                      <span className="badge badge-git-unstaged" title="Modified unstaged files">
+                        {worktree.unstagedCount} unstaged
+                      </span>
+                    )}
+                    {worktree.untrackedCount > 0 && (
+                      <span className="badge badge-git-untracked" title="Untracked new files">
+                        {worktree.untrackedCount} untracked
+                      </span>
+                    )}
+                  </>
+                ) : (
+                  worktree.files.length > 0 && (
+                    <span className="badge badge-git-unstaged" title="Files changed on branch">
+                      {worktree.files.length} changed
                     </span>
-                  )}
-                  {worktree.stagedCount > 0 && (
-                    <span className="badge badge-git-staged" title="Staged files">
-                      {worktree.stagedCount} staged
-                    </span>
-                  )}
-                  {worktree.unstagedCount > 0 && (
-                    <span className="badge badge-git-unstaged" title="Modified unstaged files">
-                      {worktree.unstagedCount} unstaged
-                    </span>
-                  )}
-                  {worktree.untrackedCount > 0 && (
-                    <span className="badge badge-git-untracked" title="Untracked new files">
-                      {worktree.untrackedCount} untracked
-                    </span>
-                  )}
-                </>
-              ) : (
-                worktree.files.length > 0 && (
-                  <span className="badge badge-git-unstaged" title="Files changed on branch">
-                    {worktree.files.length} changed
-                  </span>
-                )
-              ))}
+                  )
+                ))}
 
-            {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (
-              <span className="badge badge-src" title={`Comparing working tree against merge-base of ${worktree.baseBranch}`}>
-                vs {worktree.baseBranch}
-              </span>
-            )}
-            {renderPrBadge(prResult, onOpenLink, canOpenLinks)}
-          </div>
+              {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (
+                <span className="badge badge-src" title={`Comparing working tree against merge-base of ${worktree.baseBranch}`}>
+                  vs {worktree.baseBranch}
+                </span>
+              )}
+              {renderPrBadge(prResult, onOpenLink, canOpenLinks)}
+            </div>
 
-          {worktree.exists && (
-            <div className="wt-actions-row">
-              <button
-                type="button"
-                className={`btn btn-xs ${behindBaseCount > 0 ? 'btn-primary' : ''}`}
-                disabled={isBusy}
-                title={`Pull latest from ${worktree.baseBranch || 'origin/main'} into this worktree (no push)`}
-                onClick={() => triggerMenuAction('pull_base')}
-              >
-                {behindBaseCount > 0 ? `Pull (↓${behindBaseCount})` : 'Pull'}
-              </button>
-
-              <div className="actions-menu-wrap" ref={actionsMenuRef}>
+            {worktree.exists && (
+              <div className="wt-actions-row">
                 <button
                   type="button"
-                  className={`btn btn-xs ${showActionsMenu ? 'btn-active' : ''}`}
+                  className={`btn btn-xs ${behindBaseCount > 0 ? 'btn-primary' : ''}`}
                   disabled={isBusy}
-                  aria-haspopup="menu"
-                  aria-expanded={showActionsMenu}
-                  onClick={handleToggleActionsMenu}
+                  title={`Pull latest from ${worktree.baseBranch || 'origin/main'} into this worktree (no push)`}
+                  onClick={() => triggerMenuAction('pull_base')}
                 >
-                  Actions ▾
+                  {behindBaseCount > 0 ? `Pull (↓${behindBaseCount})` : 'Pull'}
                 </button>
 
-                {showActionsMenu && (
-                  <div
-                    className={`actions-menu ${menuAlign === 'right' ? 'actions-menu-right' : ''}`}
-                    role="menu"
+                <div className="actions-menu-wrap" ref={actionsMenuRef}>
+                  <button
+                    type="button"
+                    className={`btn btn-xs ${showActionsMenu ? 'btn-active' : ''}`}
+                    disabled={isBusy}
+                    aria-haspopup="menu"
+                    aria-expanded={showActionsMenu}
+                    onClick={handleToggleActionsMenu}
                   >
-                    <button
-                      type="button"
-                      className="actions-menu-item"
-                      role="menuitem"
-                      disabled={isBusy || (worktree.files.length === 0 && !worktree.lastCommit)}
-                      onClick={() => {
-                        setShowActionsMenu(false);
-                        setIncludeUnstaged(worktree.stagedCount === 0);
-                        setShowCommit((v) => !v);
-                      }}
-                    >
-                      Commit…
-                    </button>
+                    Actions ▾
+                  </button>
 
-                    {hasUnstagedOrUntracked && (
+                  {showActionsMenu && (
+                    <div
+                      className={`actions-menu ${menuAlign === 'right' ? 'actions-menu-right' : ''}`}
+                      role="menu"
+                    >
+                      <button
+                        type="button"
+                        className="actions-menu-item"
+                        role="menuitem"
+                        disabled={isBusy || (worktree.files.length === 0 && !worktree.lastCommit)}
+                        onClick={() => {
+                          setShowActionsMenu(false);
+                          setIncludeUnstaged(worktree.stagedCount === 0);
+                          setShowCommit((v) => !v);
+                        }}
+                      >
+                        Commit…
+                      </button>
+
+                      {hasUnstagedOrUntracked && (
+                        <button
+                          type="button"
+                          className="actions-menu-item"
+                          role="menuitem"
+                          disabled={isBusy}
+                          onClick={() => triggerMenuAction('stage_all')}
+                        >
+                          Stage All
+                        </button>
+                      )}
+
+                      {diffMode === 'uncommitted' && worktree.stagedCount > 0 && (
+                        <button
+                          type="button"
+                          className="actions-menu-item"
+                          role="menuitem"
+                          disabled={isBusy}
+                          onClick={() => triggerMenuAction('unstage_all')}
+                        >
+                          Unstage All
+                        </button>
+                      )}
+
+                      <div className="actions-menu-divider" role="separator" />
+
                       <button
                         type="button"
                         className="actions-menu-item"
                         role="menuitem"
                         disabled={isBusy}
-                        onClick={() => triggerMenuAction('stage_all')}
+                        onClick={() => triggerMenuAction('push')}
                       >
-                        Stage All
+                        {pushLabel}
                       </button>
-                    )}
 
-                    {diffMode === 'uncommitted' && worktree.stagedCount > 0 && (
+                      <button
+                        type="button"
+                        className="actions-menu-item"
+                        role="menuitem"
+                        disabled={isBusy || !worktree.upstream}
+                        onClick={() => triggerMenuAction('pull_rebase')}
+                      >
+                        Pull (Rebase)
+                      </button>
+
                       <button
                         type="button"
                         className="actions-menu-item"
                         role="menuitem"
                         disabled={isBusy}
-                        onClick={() => triggerMenuAction('unstage_all')}
+                        onClick={() => triggerMenuAction('fetch')}
                       >
-                        Unstage All
+                        Fetch
                       </button>
-                    )}
 
-                    <div className="actions-menu-divider" role="separator" />
+                      {canMergeBase && (
+                        <button
+                          type="button"
+                          className="actions-menu-item"
+                          role="menuitem"
+                          disabled={isBusy}
+                          onClick={() => triggerMenuAction('merge_base')}
+                        >
+                          Merge {worktree.baseBranch}
+                        </button>
+                      )}
 
-                    <button
-                      type="button"
-                      className="actions-menu-item"
-                      role="menuitem"
-                      disabled={isBusy}
-                      onClick={() => triggerMenuAction('push')}
-                    >
-                      {pushLabel}
-                    </button>
+                      {hasConflictedFiles && (
+                        <button
+                          type="button"
+                          className="actions-menu-item"
+                          role="menuitem"
+                          disabled={isBusy}
+                          onClick={() => triggerMenuAction('merge_abort')}
+                        >
+                          Abort Merge
+                        </button>
+                      )}
 
-                    <button
-                      type="button"
-                      className="actions-menu-item"
-                      role="menuitem"
-                      disabled={isBusy || !worktree.upstream}
-                      onClick={() => triggerMenuAction('pull_rebase')}
-                    >
-                      Pull (Rebase)
-                    </button>
+                      <div className="actions-menu-divider" role="separator" />
 
-                    <button
-                      type="button"
-                      className="actions-menu-item"
-                      role="menuitem"
-                      disabled={isBusy}
-                      onClick={() => triggerMenuAction('fetch')}
-                    >
-                      Fetch
-                    </button>
+                      <button
+                        type="button"
+                        className="actions-menu-item"
+                        role="menuitem"
+                        disabled={isBusy || worktree.files.length === 0}
+                        onClick={() => triggerMenuAction('stash')}
+                      >
+                        Stash Changes
+                      </button>
 
-                    {canMergeBase && (
                       <button
                         type="button"
                         className="actions-menu-item"
                         role="menuitem"
                         disabled={isBusy}
-                        onClick={() => triggerMenuAction('merge_base')}
+                        onClick={() => triggerMenuAction('stash_pop')}
                       >
-                        Merge {worktree.baseBranch}
+                        Pop Stash
                       </button>
-                    )}
-
-                    {hasConflictedFiles && (
-                      <button
-                        type="button"
-                        className="actions-menu-item"
-                        role="menuitem"
-                        disabled={isBusy}
-                        onClick={() => triggerMenuAction('merge_abort')}
-                      >
-                        Abort Merge
-                      </button>
-                    )}
-
-                    <div className="actions-menu-divider" role="separator" />
-
-                    <button
-                      type="button"
-                      className="actions-menu-item"
-                      role="menuitem"
-                      disabled={isBusy || worktree.files.length === 0}
-                      onClick={() => triggerMenuAction('stash')}
-                    >
-                      Stash Changes
-                    </button>
-
-                    <button
-                      type="button"
-                      className="actions-menu-item"
-                      role="menuitem"
-                      disabled={isBusy}
-                      onClick={() => triggerMenuAction('stash_pop')}
-                    >
-                      Pop Stash
-                    </button>
-                  </div>
-                )}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+        )}
       </div>
 
-      {showCommit && (
+      {!isMinimal && showCommit && (
         <form className="commit-drawer" onSubmit={handleCommitSubmit}>
           <textarea
             placeholder="Commit message…"

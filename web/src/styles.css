@@ -519,24 +519,20 @@ textarea {
 
 .wt-card.minimal .wt-header {
   padding: 6px 9px;
-  gap: 4px;
+  gap: 0;
 }
 
-.wt-card.minimal .wt-title-row,
-.wt-card.minimal .wt-meta-row,
-.wt-card.minimal .wt-meta-left,
-.wt-card.minimal .wt-actions-row {
+.wt-card.minimal .wt-title-row {
   flex-wrap: nowrap;
 }
 
-.wt-card.minimal .wt-meta-left {
-  flex: 1;
-  min-width: 0;
+.wt-card.minimal .wt-title-left {
   overflow: hidden;
 }
 
-.wt-card.minimal .wt-actions-row {
+.wt-card.minimal .wt-collapse-btn {
   flex-shrink: 0;
+  max-width: 55%;
 }
 
 .wt-card.minimal .badge-branch {
@@ -551,35 +547,6 @@ textarea {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-}
-
-.wt-minimal-copy-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-  padding: 2px 3px;
-}
-
-.wt-minimal-copy-btn.copied {
-  color: var(--text-success);
-}
-
-.wt-minimal-files-btn {
-  border: none;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: background 0.12s ease, color 0.12s ease;
-}
-
-.wt-minimal-files-btn:disabled {
-  cursor: default;
-  opacity: 0.75;
-}
-
-.wt-minimal-files-btn:hover:not(:disabled) {
-  background: var(--bg-info);
-  color: var(--text-info);
 }
 
 .actions-menu-wrap {
