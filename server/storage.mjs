@@ -5,6 +5,7 @@ import { join } from 'node:path';
 export const DEFAULT_UI_PREFS = {
   diffMode: 'uncommitted',
   diffLayout: 'stacked',
+  viewMode: 'normal',
   followLatest: true,
 };
 
@@ -104,6 +105,9 @@ export function updateUiPrefs(dataDir, patch) {
   }
   if (patch.diffLayout === 'stacked' || patch.diffLayout === 'split') {
     next.diffLayout = patch.diffLayout;
+  }
+  if (patch.viewMode === 'normal' || patch.viewMode === 'minimal') {
+    next.viewMode = patch.viewMode;
   }
   if (typeof patch.followLatest === 'boolean') {
     next.followLatest = patch.followLatest;

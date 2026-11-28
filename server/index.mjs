@@ -528,6 +528,7 @@ server.registerTool(
     inputSchema: {
       diffMode: z.enum(['uncommitted', 'branch']).optional(),
       diffLayout: z.enum(['stacked', 'split']).optional(),
+      viewMode: z.enum(['normal', 'minimal']).optional(),
       followLatest: z.boolean().optional(),
     },
     _meta: APP_ONLY,

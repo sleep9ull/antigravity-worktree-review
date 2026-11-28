@@ -5,9 +5,11 @@ interface HeaderBarProps {
   sessions: SessionItem[];
   selectedSessionId: string;
   diffMode: 'uncommitted' | 'branch';
+  viewMode: 'normal' | 'minimal';
   loading: boolean;
   onSelectSession: (id: string) => void;
   onChangeDiffMode: (mode: 'uncommitted' | 'branch') => void;
+  onChangeViewMode: (mode: 'normal' | 'minimal') => void;
   onRefresh: () => void;
 }
 
@@ -15,9 +17,11 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   sessions,
   selectedSessionId,
   diffMode,
+  viewMode,
   loading,
   onSelectSession,
   onChangeDiffMode,
+  onChangeViewMode,
   onRefresh,
 }) => {
   const groupedSessions = useMemo(() => {
@@ -101,6 +105,23 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             onClick={() => onChangeDiffMode('branch')}
           >
             Branch
+          </button>
+        </div>
+
+        <div className="segmented" role="group" aria-label="View mode" title="Switch card density between Normal and 2-line Minimal mode">
+          <button
+            type="button"
+            className={viewMode === 'normal' ? 'active' : ''}
+            onClick={() => onChangeViewMode('normal')}
+          >
+            Normal
+          </button>
+          <button
+            type="button"
+            className={viewMode === 'minimal' ? 'active' : ''}
+            onClick={() => onChangeViewMode('minimal')}
+          >
+            Minimal
           </button>
         </div>
       </div>

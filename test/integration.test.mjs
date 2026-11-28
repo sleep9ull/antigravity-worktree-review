@@ -633,9 +633,10 @@ async function run() {
 
     const prefsRes = await client.callTool({
       name: 'app_save_prefs',
-      arguments: { diffLayout: 'split', followLatest: false },
+      arguments: { diffLayout: 'split', viewMode: 'minimal', followLatest: false },
     });
     assert.equal(prefsRes.structuredContent.prefs.diffLayout, 'split');
+    assert.equal(prefsRes.structuredContent.prefs.viewMode, 'minimal');
     assert.equal(prefsRes.structuredContent.prefs.followLatest, false);
     console.log('[ok] Worktree pin/ignore & preference persistence verified');
 

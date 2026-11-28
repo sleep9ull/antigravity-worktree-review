@@ -103,6 +103,7 @@ export const App: React.FC = () => {
   const [prefs, setPrefs] = useState<UiPrefs>({
     diffMode: 'uncommitted',
     diffLayout: 'stacked',
+    viewMode: 'normal',
     followLatest: true,
   });
   const [overview, setOverview] = useState<SessionOverview | null>(null);
@@ -396,6 +397,18 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleChangeViewMode = async (mode: 'normal' | 'minimal') => {
+    setPrefs((p) => ({ ...p, viewMode: mode }));
+    try {
+      await getMcpApp().callServerTool({
+        name: 'app_save_prefs',
+        arguments: { viewMode: mode },
+      });
+    } catch {
+      // ignore
+    }
+  };
+
   const handleRefresh = async () => {
     const app = getMcpApp();
     setLoading(true);
@@ -651,9 +664,11 @@ export const App: React.FC = () => {
         sessions={sessions}
         selectedSessionId={selectedSessionId}
         diffMode={prefs.diffMode}
+        viewMode={prefs.viewMode ?? 'normal'}
         loading={loading}
         onSelectSession={(id) => void handleSelectSession(id)}
         onChangeDiffMode={(m) => void handleChangeDiffMode(m)}
+        onChangeViewMode={(v) => void handleChangeViewMode(v)}
         onRefresh={() => void handleRefresh()}
       />
 
@@ -695,6 +710,7 @@ export const App: React.FC = () => {
                 worktree={wt}
                 prResult={prs[wt.worktreePath]}
                 diffMode={prefs.diffMode}
+                viewMode={prefs.viewMode ?? 'normal'}
                 selectedFile={selectedFile}
                 busyAction={busyAction}
                 canOpenLinks={Boolean(hostCaps?.openLinks)}

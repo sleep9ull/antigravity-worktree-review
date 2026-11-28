@@ -7,6 +7,7 @@ interface WorktreeCardProps {
   worktree: WorktreeStatus;
   prResult?: PrLookupResult;
   diffMode: 'uncommitted' | 'branch';
+  viewMode: 'normal' | 'minimal';
   selectedFile: { worktreePath: string; filePath: string; staged: boolean } | null;
   busyAction: string | null;
   canOpenLinks: boolean;
@@ -101,6 +102,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   worktree,
   prResult,
   diffMode,
+  viewMode,
   selectedFile,
   busyAction,
   canOpenLinks,
@@ -127,6 +129,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [stagedCollapsed, setStagedCollapsed] = useState(false);
   const [changesCollapsed, setChangesCollapsed] = useState(false);
   const [branchCollapsed, setBranchCollapsed] = useState(false);
+  const [minimalExpanded, setMinimalExpanded] = useState(false);
 
   useEffect(() => {
     setShowAllStaged(false);
@@ -135,8 +138,9 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     setStagedCollapsed(false);
     setChangesCollapsed(false);
     setBranchCollapsed(false);
+    setMinimalExpanded(false);
     setShowActionsMenu(false);
-  }, [worktree.worktreePath, diffMode]);
+  }, [worktree.worktreePath, diffMode, viewMode]);
 
   useEffect(() => {
     if (!showActionsMenu) return;
@@ -412,17 +416,22 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     );
   };
 
+  const isMinimal = viewMode === 'minimal';
+  const showBody = isMinimal ? minimalExpanded : !collapsed;
+
   return (
-    <section className="wt-card">
+    <section className={`wt-card ${isMinimal ? 'minimal' : ''}`}>
       <div className="wt-header">
         <div className="wt-title-row">
           <div className="wt-title-left">
             <button
               type="button"
               className="wt-collapse-btn"
-              onClick={() => setCollapsed((v) => !v)}
+              onClick={() =>
+                isMinimal ? setMinimalExpanded((v) => !v) : setCollapsed((v) => !v)
+              }
             >
-              <span>{collapsed ? '▸' : '▾'}</span>
+              <span>{(isMinimal ? !minimalExpanded : collapsed) ? '▸' : '▾'}</span>
               <span className="wt-repo-name">{worktree.repoName}</span>
             </button>
 
@@ -432,14 +441,61 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               </span>
             )}
 
-            {worktree.sources.slice(0, 2).map((src) => (
-              <span key={src} className="badge badge-src">
-                {SOURCE_LABELS[src] ?? src}
-              </span>
-            ))}
+            {isMinimal ? (
+              <>
+                <button
+                  type="button"
+                  className={`icon-btn wt-minimal-copy-btn ${copiedPath ? 'copied' : ''}`}
+                  onClick={handleCopyPath}
+                  title={
+                    copiedPath
+                      ? 'Copied path'
+                      : `Copy path: ${worktree.worktreePath}`
+                  }
+                  aria-label="Copy worktree path"
+                >
+                  {copiedPath ? (
+                    '✓'
+                  ) : (
+                    <svg
+                      width="12"
+                      height="12"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.4"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    >
+                      <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                      <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+                    </svg>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  className="badge badge-src wt-minimal-files-btn"
+                  disabled={worktree.files.length === 0}
+                  onClick={() => setMinimalExpanded((v) => !v)}
+                  title={
+                    worktree.files.length > 0
+                      ? 'Toggle changed files list'
+                      : 'No changed files'
+                  }
+                >
+                  {worktree.files.length} file{worktree.files.length === 1 ? '' : 's'}
+                </button>
+              </>
+            ) : (
+              worktree.sources.slice(0, 2).map((src) => (
+                <span key={src} className="badge badge-src">
+                  {SOURCE_LABELS[src] ?? src}
+                </span>
+              ))
+            )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
             <span className="file-stats">
               <span className="stat-add">+{worktree.totalAdded}</span>
               <span className="stat-del">-{worktree.totalDeleted}</span>
@@ -455,35 +511,37 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
           </div>
         </div>
 
-        <div className="wt-path-row">
-          <button
-            type="button"
-            className={`wt-path-btn ${copiedPath ? 'copied' : ''}`}
-            onClick={handleCopyPath}
-            title={copiedPath ? 'Copied path' : `Click to copy: ${worktree.worktreePath}`}
-          >
-            <span className="wt-path-text">{worktree.worktreePath}</span>
-            <span className="wt-path-copy-icon" aria-hidden="true">
-              {copiedPath ? (
-                <>✓ Copied</>
-              ) : (
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="1.4"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
-                  <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
-                </svg>
-              )}
-            </span>
-          </button>
-        </div>
+        {!isMinimal && (
+          <div className="wt-path-row">
+            <button
+              type="button"
+              className={`wt-path-btn ${copiedPath ? 'copied' : ''}`}
+              onClick={handleCopyPath}
+              title={copiedPath ? 'Copied path' : `Click to copy: ${worktree.worktreePath}`}
+            >
+              <span className="wt-path-text">{worktree.worktreePath}</span>
+              <span className="wt-path-copy-icon" aria-hidden="true">
+                {copiedPath ? (
+                  <>✓ Copied</>
+                ) : (
+                  <svg
+                    width="12"
+                    height="12"
+                    viewBox="0 0 16 16"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.4"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  >
+                    <rect x="5.5" y="5.5" width="8" height="8" rx="1.5" />
+                    <path d="M10.5 5.5V4a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 4v5A1.5 1.5 0 0 0 4 10.5h1.5" />
+                  </svg>
+                )}
+              </span>
+            </button>
+          </div>
+        )}
 
         <div className="wt-meta-row">
           <div className="wt-meta-left">
@@ -506,9 +564,11 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                 <path d="M4.5 5.25v5.5" />
                 <path d="M11.5 7.25c0 2.2-1.8 3.25-7 3.25" />
               </svg>
-              {worktree.branch}
-              {(worktree.ahead > 0 || worktree.behind > 0) &&
-                ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
+              <span className="wt-branch-label">
+                {worktree.branch}
+                {(worktree.ahead > 0 || worktree.behind > 0) &&
+                  ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
+              </span>
             </span>
             {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (
               <span className="badge badge-src" title={`Comparing working tree against merge-base of ${worktree.baseBranch}`}>
@@ -668,12 +728,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             </div>
           )}
         </div>
-
-        {worktree.lastCommit && (
-          <div className="muted" style={{ fontSize: '10.5px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {worktree.lastCommit.hash} · {worktree.lastCommit.subject} ({worktree.lastCommit.relativeTime})
-          </div>
-        )}
       </div>
 
       {showCommit && (
@@ -719,7 +773,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         </form>
       )}
 
-      {!collapsed && (
+      {showBody && (
         <div className="wt-body">
           {worktree.error && (
             <div className="banner banner-error">{worktree.error}</div>
