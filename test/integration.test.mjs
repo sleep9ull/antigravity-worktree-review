@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync,
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 
@@ -38,6 +38,10 @@ async function run() {
   const repoBCustomWt = join(tmpRoot, 'custom-wt-zone', 'wt-feature-b');
   const repoCMain = join(tmpRoot, 'repos', 'repo-c');
   const repoCAgyWt = join(tmpRoot, '.gemini', 'antigravity', 'worktrees', 'repo-c', 'feat-wt');
+  const repoDMain = join(tmpRoot, 'repos', 'repo-d');
+  const repoDNativeWt = join(tmpRoot, '.gemini', 'antigravity', 'worktrees', 'repo-d', 'native-wt');
+  const repoInspected = join(tmpRoot, 'repos', 'repo-inspected');
+  const repoCmdWrite = join(tmpRoot, 'repos', 'repo-cmd-write');
   const repoUnrelated = join(tmpRoot, 'repos', 'repo-unrelated');
   const noiseBrainDir = join(tmpRoot, '.gemini', 'antigravity', 'brain', 'noise-repo');
   const convId = '11111111-2222-3333-4444-555555555555';
@@ -96,6 +100,29 @@ async function run() {
     git(repoUnrelated, ['add', '-A']);
     git(repoUnrelated, ['commit', '-m', 'init repo-unrelated']);
 
+    // Native Antigravity linked worktree (in conversation_summaries.workspace_uris, zero file edits)
+    mkdirSync(repoDMain, { recursive: true });
+    git(repoDMain, ['init', '-b', 'main']);
+    writeFileSync(join(repoDMain, 'd.txt'), 'd init\n');
+    git(repoDMain, ['add', '-A']);
+    git(repoDMain, ['commit', '-m', 'init repo-d']);
+    mkdirSync(dirname(repoDNativeWt), { recursive: true });
+    git(repoDMain, ['worktree', 'add', '-b', 'native-wt', repoDNativeWt]);
+
+    // Inspected-only repo (mentioned in USER_INPUT, read_file, and read-only git status shell loop) must NOT leak
+    mkdirSync(repoInspected, { recursive: true });
+    git(repoInspected, ['init', '-b', 'main']);
+    writeFileSync(join(repoInspected, 'inspect.ts'), 'export const readonly = true;\n');
+    git(repoInspected, ['add', '-A']);
+    git(repoInspected, ['commit', '-m', 'init repo-inspected']);
+
+    // Repo mutated only via shell write command (cd && git commit) MUST be discovered with source=command
+    mkdirSync(repoCmdWrite, { recursive: true });
+    git(repoCmdWrite, ['init', '-b', 'main']);
+    writeFileSync(join(repoCmdWrite, 'cmd.ts'), 'export const cmd = 1;\n');
+    git(repoCmdWrite, ['add', '-A']);
+    git(repoCmdWrite, ['commit', '-m', 'init repo-cmd-write']);
+
     // Noise git repo under .gemini/antigravity/brain/ must remain ignored
     mkdirSync(noiseBrainDir, { recursive: true });
     git(noiseBrainDir, ['init', '-b', 'main']);
@@ -145,13 +172,19 @@ async function run() {
         step_index: 0,
         type: 'USER_INPUT',
         source: 'USER_EXPLICIT',
-        content: `<USER_REQUEST>\nPlease check ${repoBCustomWt} and ${repoA}\n</USER_REQUEST>`,
+        content: `<USER_REQUEST>\nPlease check ${repoBCustomWt}, ${repoA}, and inspect ${repoInspected}\n</USER_REQUEST>`,
       }),
       JSON.stringify({
         step_index: 1,
         type: 'PLANNER_RESPONSE',
         source: 'MODEL',
         tool_calls: [
+          {
+            name: 'read_file',
+            args: {
+              Path: JSON.stringify(join(repoInspected, 'inspect.ts')),
+            },
+          },
           {
             name: 'write_file',
             args: {
@@ -161,7 +194,21 @@ async function run() {
           {
             name: 'run_command',
             args: {
+              CommandLine: JSON.stringify(
+                `for d in "${repoInspected}" "${repoUnrelated}"; do git -C "$d" rev-parse --show-toplevel && git -C "$d" status; done`,
+              ),
+            },
+          },
+          {
+            name: 'run_command',
+            args: {
               CommandLine: JSON.stringify(`git -C "${repoBCustomWt}" status`),
+            },
+          },
+          {
+            name: 'run_command',
+            args: {
+              CommandLine: JSON.stringify(`cd "${repoCmdWrite}" && git commit --allow-empty -m "shell write"`),
             },
           },
           {
@@ -194,6 +241,7 @@ async function run() {
       CREATE TABLE conversation_summaries (
         conversation_id TEXT PRIMARY KEY,
         title TEXT NOT NULL DEFAULT "",
+        workspace_uris TEXT NOT NULL DEFAULT "[]",
         project_id TEXT NOT NULL DEFAULT "",
         parent_conversation_id TEXT NOT NULL DEFAULT "",
         status TEXT NOT NULL DEFAULT "",
@@ -201,12 +249,16 @@ async function run() {
       );
     `);
     const insertRow = db.prepare(
-      `INSERT INTO conversation_summaries (conversation_id, title, project_id, parent_conversation_id, status, last_modified_time)
-       VALUES (?, ?, ?, '', ?, ?)`,
+      `INSERT INTO conversation_summaries (conversation_id, title, workspace_uris, project_id, parent_conversation_id, status, last_modified_time)
+       VALUES (?, ?, ?, ?, '', ?, ?)`,
     );
-    insertRow.run(convId, 'Polish Onboarding Flow', demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 00:00:00+00:00');
-    insertRow.run(convOtherRunning, 'Background Running Session', demoProjId, 'CASCADE_RUN_STATUS_RUNNING', '2026-11-28 02:00:00+00:00');
-    insertRow.run(sideQuestionId, 'Side Question Tab', demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 01:00:00+00:00');
+    const convUris = JSON.stringify([
+      pathToFileURL(repoDNativeWt).href,
+      pathToFileURL(repoUnrelated).href,
+    ]);
+    insertRow.run(convId, 'Polish Onboarding Flow', convUris, demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 00:00:00+00:00');
+    insertRow.run(convOtherRunning, 'Background Running Session', '[]', demoProjId, 'CASCADE_RUN_STATUS_RUNNING', '2026-11-28 02:00:00+00:00');
+    insertRow.run(sideQuestionId, 'Side Question Tab', '[]', demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 01:00:00+00:00');
     db.close();
 
     const annDir = join(appDataDir, 'annotations');
@@ -279,16 +331,26 @@ async function run() {
       arguments: { conversationId: convId, diffMode: 'uncommitted', forceRescan: true },
     });
     const ov = ovRes.structuredContent.overview;
-    assert.equal(ov.totals.repos, 3, `Expected 3 worktrees, got ${ov.totals.repos}`);
+    assert.equal(ov.totals.repos, 5, `Expected 5 worktrees, got ${ov.totals.repos}`);
     const wtA = ov.worktrees.find((w) => w.worktreePath === repoA);
     const wtB = ov.worktrees.find((w) => w.worktreePath === repoBCustomWt);
     const wtC = ov.worktrees.find((w) => w.worktreePath === repoCAgyWt);
+    const wtD = ov.worktrees.find((w) => w.worktreePath === repoDNativeWt);
+    const wtCmd = ov.worktrees.find((w) => w.worktreePath === repoCmdWrite);
     const mainC = ov.worktrees.find((w) => w.worktreePath === repoCMain);
+    const inspected = ov.worktrees.find((w) => w.worktreePath === repoInspected);
     const unrelated = ov.worktrees.find((w) => w.worktreePath === repoUnrelated);
     const noiseBrain = ov.worktrees.find((w) => w.worktreePath === noiseBrainDir);
-    assert.ok(wtA && wtB && wtC, 'repo-a, custom linked worktree, and .gemini/antigravity/worktrees linked worktree must be discovered');
+    assert.ok(
+      wtA && wtB && wtC && wtD && wtCmd,
+      'edited, git-worktree-add created, native-wt created, and mutating-cmd repos must be discovered',
+    );
+    assert.ok(wtC.sources.includes('created'), 'git worktree add target must have created source');
+    assert.ok(wtD.sources.includes('created'), 'Native workspace_uris linked worktree must have created source');
+    assert.ok(wtCmd.sources.includes('command'), 'Mutating shell command repo must have command source');
+    assert.equal(inspected, undefined, 'Read-only inspected/mentioned repo must not leak into session worktrees');
     assert.equal(mainC, undefined, 'Unedited main checkout for repo-c must be suppressed when linked worktree is present');
-    assert.equal(unrelated, undefined, 'Untouched sibling repo in workspacePaths must not leak into session worktrees');
+    assert.equal(unrelated, undefined, 'Untouched sibling/non-WT repo in workspacePaths or workspace_uris must not leak');
     assert.equal(noiseBrain, undefined, 'Repos under .gemini/antigravity/brain/ must remain ignored');
     assert.equal(wtA.isLinkedWorktree, false);
     assert.equal(wtB.isLinkedWorktree, true);
@@ -541,7 +603,7 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId },
     });
-    assert.equal(afterIgnore.structuredContent.overview.totals.repos, 2);
+    assert.equal(afterIgnore.structuredContent.overview.totals.repos, 4);
 
     await client.callTool({
       name: 'app_manage_worktree',
@@ -551,7 +613,7 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId },
     });
-    assert.equal(afterPin.structuredContent.overview.totals.repos, 3);
+    assert.equal(afterPin.structuredContent.overview.totals.repos, 5);
 
     const prefsRes = await client.callTool({
       name: 'app_save_prefs',

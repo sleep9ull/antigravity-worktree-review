@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 
 const CONV_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
 
@@ -76,52 +76,373 @@ function resolveMaybeRelative(rawToken, baseDir) {
   return '';
 }
 
-function extractCommandPaths(cmd, out, baseCwd = '') {
-  if (typeof cmd !== 'string' || !cmd.trim()) return;
+const MUTATING_GIT_SUBCMDS = new Set([
+  'init',
+  'add',
+  'commit',
+  'merge',
+  'rebase',
+  'cherry-pick',
+  'checkout',
+  'switch',
+  'reset',
+  'revert',
+  'stash',
+  'apply',
+  'am',
+  'rm',
+  'mv',
+  'pull',
+  'push',
+  'restore',
+  'clean',
+  'tag',
+  'submodule',
+  'clone',
+]);
 
-  let effectiveBase = cleanPathToken(baseCwd);
+const PKG_MANAGERS = new Set(['npm', 'pnpm', 'yarn', 'bun']);
+const PKG_MUTATING_SUBCMDS = new Set([
+  'install',
+  'i',
+  'add',
+  'remove',
+  'rm',
+  'uninstall',
+  'update',
+  'up',
+  'upgrade',
+  'ci',
+  'init',
+  'create',
+  'link',
+  'unlink',
+]);
 
-  // 1. Explicit cd <dir>, git -C <dir>, git worktree add [flags] <path>
-  const cdRegex = /(?:^|[;&|(\s])cd\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+))/g;
-  for (const m of cmd.matchAll(cdRegex)) {
-    const resolved = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase);
-    if (resolved) {
-      effectiveBase = resolved;
-      addCandidate(out, resolved);
+function splitShellSegments(cmd) {
+  const segments = [];
+  let cur = '';
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+
+  for (let i = 0; i < cmd.length; i++) {
+    const ch = cmd[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      continue;
     }
-  }
-
-  const gitCRegex = /\bgit\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+))/g;
-  for (const m of cmd.matchAll(gitCRegex)) {
-    const resolved = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase);
-    if (resolved) {
-      effectiveBase = resolved;
-      addCandidate(out, resolved);
+    if (ch === '\\' && !inSingle) {
+      cur += ch;
+      escaped = true;
+      continue;
     }
-  }
-
-  const wtAddRegex = /\bgit(?:\s+-C\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|)]+)))?\s+worktree\s+add\b([^;&|\n]+)/g;
-  for (const m of cmd.matchAll(wtAddRegex)) {
-    const repoBase = resolveMaybeRelative(m[1] || m[2] || m[3], effectiveBase) || effectiveBase;
-    const tokens = m[4].match(/(?:"[^"]+"|'[^']+'|\S+)/g) || [];
-    for (let i = 0; i < tokens.length; i++) {
-      const tok = tokens[i];
-      if (tok === '-b' || tok === '-B' || tok === '--orphan') {
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      cur += ch;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      cur += ch;
+      continue;
+    }
+    if (!inSingle && !inDouble) {
+      if (ch === '\n' || ch === ';') {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        continue;
+      }
+      if ((ch === '&' && cmd[i + 1] === '&') || (ch === '|' && cmd[i + 1] === '|')) {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
         i++;
         continue;
       }
-      if (tok.startsWith('-')) continue;
-      const resolved = resolveMaybeRelative(tok, repoBase);
-      if (resolved) addCandidate(out, resolved);
-      break;
+      if (ch === '|') {
+        if (cur.trim()) segments.push(cur.trim());
+        cur = '';
+        continue;
+      }
+    }
+    cur += ch;
+  }
+  if (cur.trim()) segments.push(cur.trim());
+  return segments;
+}
+
+function tokenizeShellSegment(seg) {
+  const tokens = [];
+  let cur = '';
+  let inSingle = false;
+  let inDouble = false;
+  let escaped = false;
+  let hasToken = false;
+
+  for (let i = 0; i < seg.length; i++) {
+    const ch = seg[i];
+    if (escaped) {
+      cur += ch;
+      escaped = false;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '\\' && !inSingle) {
+      escaped = true;
+      hasToken = true;
+      continue;
+    }
+    if (ch === "'" && !inDouble) {
+      inSingle = !inSingle;
+      hasToken = true;
+      continue;
+    }
+    if (ch === '"' && !inSingle) {
+      inDouble = !inDouble;
+      hasToken = true;
+      continue;
+    }
+    if (!inSingle && !inDouble && /\s/.test(ch)) {
+      if (hasToken) {
+        tokens.push(cur);
+        cur = '';
+        hasToken = false;
+      }
+      continue;
+    }
+    cur += ch;
+    hasToken = true;
+  }
+  if (hasToken) tokens.push(cur);
+  return tokens;
+}
+
+function stripSegmentWrappers(tokens) {
+  let idx = 0;
+  while (idx < tokens.length) {
+    const tok = tokens[idx];
+    if (tok === '(' || tok === '{') {
+      idx++;
+      continue;
+    }
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(tok)) {
+      idx++;
+      continue;
+    }
+    if (tok === 'env' || tok === 'time' || tok === 'command' || tok === 'nohup') {
+      idx++;
+      continue;
+    }
+    break;
+  }
+  const sliced = tokens.slice(idx).map((t, i, arr) => {
+    let v = t;
+    if (i === 0) v = v.replace(/^[({]+/, '');
+    if (i === arr.length - 1) v = v.replace(/[)}]+$/, '');
+    return v;
+  });
+  return sliced.filter(Boolean);
+}
+
+function extractActionableCommandTargets(cmd, baseCwd = '') {
+  const created = new Set();
+  const command = new Set();
+  if (typeof cmd !== 'string' || !cmd.trim()) {
+    return { created: [], command: [] };
+  }
+
+  let effectiveBase = cleanPathToken(baseCwd);
+  for (const rawSeg of splitShellSegments(cmd)) {
+    const tokens = stripSegmentWrappers(tokenizeShellSegment(rawSeg));
+    if (tokens.length === 0) continue;
+
+    const head = basename(tokens[0]);
+
+    if (head === 'cd' || head === 'pushd') {
+      const arg = tokens[1];
+      if (arg && arg !== '-') {
+        const nextDir = resolveMaybeRelative(arg, effectiveBase);
+        if (nextDir) effectiveBase = nextDir;
+      }
+      continue;
+    }
+
+    if (head === 'git') {
+      let repoBase = effectiveBase;
+      let i = 1;
+      while (i < tokens.length) {
+        const tok = tokens[i];
+        if (tok === '-C' && i + 1 < tokens.length) {
+          const resolved = resolveMaybeRelative(tokens[i + 1], effectiveBase);
+          if (resolved) repoBase = resolved;
+          i += 2;
+          continue;
+        }
+        if (tok.startsWith('-C') && tok.length > 2) {
+          const resolved = resolveMaybeRelative(tok.slice(2), effectiveBase);
+          if (resolved) repoBase = resolved;
+          i++;
+          continue;
+        }
+        if ((tok === '-c' || tok === '--git-dir' || tok === '--work-tree') && i + 1 < tokens.length) {
+          if (tok === '--work-tree') {
+            const resolved = resolveMaybeRelative(tokens[i + 1], effectiveBase);
+            if (resolved) repoBase = resolved;
+          }
+          i += 2;
+          continue;
+        }
+        if (tok.startsWith('--work-tree=')) {
+          const resolved = resolveMaybeRelative(tok.slice('--work-tree='.length), effectiveBase);
+          if (resolved) repoBase = resolved;
+          i++;
+          continue;
+        }
+        if (tok.startsWith('-')) {
+          i++;
+          continue;
+        }
+        break;
+      }
+
+      const subcmd = (tokens[i] || '').toLowerCase();
+      if (!subcmd) continue;
+
+      if (subcmd === 'worktree') {
+        let j = i + 1;
+        while (j < tokens.length && tokens[j].startsWith('-')) j++;
+        if (tokens[j] === 'add') {
+          for (let k = j + 1; k < tokens.length; k++) {
+            const arg = tokens[k];
+            if (arg === '-b' || arg === '-B' || arg === '--orphan' || arg === '--reason') {
+              k++;
+              continue;
+            }
+            if (arg.startsWith('-')) continue;
+            const wtTarget = resolveMaybeRelative(arg, repoBase || effectiveBase);
+            if (wtTarget) addCandidate(created, wtTarget);
+            break;
+          }
+        }
+        continue;
+      }
+
+      if (!MUTATING_GIT_SUBCMDS.has(subcmd)) continue;
+
+      const rest = tokens.slice(i + 1).filter((t) => !t.startsWith('-'));
+      if (subcmd === 'stash' && (rest[0] === 'list' || rest[0] === 'show')) continue;
+      if (subcmd === 'tag' && tokens.slice(i + 1).some((t) => t === '-l' || t === '--list')) continue;
+      if (subcmd === 'submodule' && rest[0] === 'status') continue;
+
+      if (subcmd === 'clone') {
+        const destArg = rest[1];
+        if (destArg) {
+          addCandidate(command, resolveMaybeRelative(destArg, effectiveBase));
+        } else if (rest[0] && effectiveBase) {
+          const slug = rest[0].split('/').pop()?.replace(/\.git$/, '') || '';
+          if (slug) addCandidate(command, resolve(effectiveBase, slug));
+        }
+        continue;
+      }
+
+      if (subcmd === 'init' && rest[0]) {
+        const resolved = resolveMaybeRelative(rest[0], repoBase || effectiveBase);
+        if (resolved) {
+          addCandidate(command, resolved);
+          continue;
+        }
+      }
+
+      if (repoBase) addCandidate(command, repoBase);
+      continue;
+    }
+
+    if (PKG_MANAGERS.has(head)) {
+      let pkgTarget = effectiveBase;
+      const pos = [];
+      for (let i = 1; i < tokens.length; i++) {
+        const tok = tokens[i];
+        if ((tok === '--prefix' || tok === '-C' || tok === '--cwd') && i + 1 < tokens.length) {
+          const resolved = resolveMaybeRelative(tokens[i + 1], effectiveBase);
+          if (resolved) pkgTarget = resolved;
+          i++;
+          continue;
+        }
+        if (tok.startsWith('--prefix=')) {
+          const resolved = resolveMaybeRelative(tok.slice('--prefix='.length), effectiveBase);
+          if (resolved) pkgTarget = resolved;
+          continue;
+        }
+        if (tok.startsWith('-')) continue;
+        pos.push(tok);
+      }
+      if (PKG_MUTATING_SUBCMDS.has((pos[0] || '').toLowerCase()) && pkgTarget) {
+        addCandidate(command, pkgTarget);
+      }
+      continue;
+    }
+
+    if (head === 'npx' && tokens.slice(1).some((t) => t.startsWith('create-'))) {
+      if (effectiveBase) addCandidate(command, effectiveBase);
+      continue;
+    }
+
+    if ((head === 'pip' || head === 'pip3') && tokens.slice(1).includes('install')) {
+      if (effectiveBase) addCandidate(command, effectiveBase);
+      continue;
+    }
+
+    if (head === 'cargo' && ['add', 'init', 'new'].includes(tokens[1] || '')) {
+      const targetArg = tokens.slice(2).find((t) => !t.startsWith('-'));
+      const resolved =
+        targetArg && (tokens[1] === 'init' || tokens[1] === 'new')
+          ? resolveMaybeRelative(targetArg, effectiveBase)
+          : effectiveBase;
+      if (resolved) addCandidate(command, resolved);
+      continue;
+    }
+
+    if (
+      head === 'swift' &&
+      tokens[1] === 'package' &&
+      ['init', 'update', 'resolve'].includes(tokens[2] || '')
+    ) {
+      if (effectiveBase) addCandidate(command, effectiveBase);
+      continue;
+    }
+
+    if (head === 'pod' && ['install', 'update'].includes(tokens[1] || '')) {
+      if (effectiveBase) addCandidate(command, effectiveBase);
+      continue;
+    }
+
+    if (
+      head === 'touch' ||
+      head === 'mkdir' ||
+      head === 'cp' ||
+      head === 'mv' ||
+      head === 'rm' ||
+      head === 'tee' ||
+      (head === 'sed' && tokens.slice(1).some((t) => t === '-i' || t.startsWith('-i')))
+    ) {
+      if (effectiveBase) {
+        addCandidate(command, effectiveBase);
+      } else {
+        const pos = tokens.slice(1).filter((t) => !t.startsWith('-'));
+        const explicitTargets =
+          head === 'cp' || head === 'mv' || head === 'sed' ? pos.slice(-1) : pos;
+        for (const p of explicitTargets) {
+          addCandidate(command, resolveMaybeRelative(p, ''));
+        }
+      }
     }
   }
 
-  // 2. General quoted/unquoted Unix paths or ~/ paths
-  const absRegex = /(?:["'])(\/(?:[^"'\n\r]+)|~\/(?:[^"'\n\r]+))(?:["'])|(?:^|[\s=:(,])(\/(?:Users|home|opt|Volumes|workspace|workspaces|repos|src|projects|code|mnt|private\/tmp|tmp)\/[^\s"'`;|&)>]+|~\/[^\s"'`;|&)>]+)/g;
-  for (const m of cmd.matchAll(absRegex)) {
-    addCandidate(out, m[1] || m[2]);
-  }
+  return {
+    created: Array.from(created),
+    command: Array.from(command),
+  };
 }
 
 function classifyTool(toolName) {
@@ -140,34 +461,57 @@ function classifyTool(toolName) {
   if (n === 'run_command' || n.includes('command') || n.includes('bash') || n.includes('shell')) {
     return 'command';
   }
-  if (n === 'read_file' || n === 'view_file' || n.includes('read') || n.includes('view')) {
-    return 'read';
-  }
   return 'other';
 }
 
 function extractPathsFromHook(payload) {
-  const paths = new Set();
   const toolCall = payload?.toolCall;
   const toolName = toolCall?.name || '';
+  const kind = classifyTool(toolName);
   const args = toolCall?.args && typeof toolCall.args === 'object' ? toolCall.args : {};
 
-  const directKeys = ['Path', 'path', 'TargetFile', 'targetFile', 'AbsolutePath', 'absolutePath', 'DirectoryPath', 'directoryPath', 'SearchPath', 'searchPath', 'Cwd', 'cwd'];
-  for (const k of directKeys) {
-    if (typeof args[k] === 'string') {
-      addCandidate(paths, args[k]);
+  if (kind === 'edited') {
+    const paths = new Set();
+    const editKeys = ['Path', 'path', 'TargetFile', 'targetFile', 'AbsolutePath', 'absolutePath'];
+    for (const k of editKeys) {
+      if (typeof args[k] === 'string') {
+        addCandidate(paths, args[k]);
+      }
+    }
+    return {
+      kind,
+      toolName,
+      paths: Array.from(paths),
+      createdPaths: [],
+    };
+  }
+
+  if (kind === 'command') {
+    const cmd = args.CommandLine ?? args.commandLine ?? args.command ?? '';
+    const baseCwd =
+      typeof args.Cwd === 'string' && args.Cwd
+        ? args.Cwd
+        : typeof args.cwd === 'string' && args.cwd
+          ? args.cwd
+          : typeof payload?.cwd === 'string'
+            ? payload.cwd
+            : '';
+    if (typeof cmd === 'string' && cmd) {
+      const { created, command } = extractActionableCommandTargets(cmd, baseCwd);
+      return {
+        kind,
+        toolName,
+        paths: command,
+        createdPaths: created,
+      };
     }
   }
 
-  const cmd = args.CommandLine ?? args.commandLine ?? args.command ?? '';
-  if (typeof cmd === 'string' && cmd) {
-    extractCommandPaths(cmd, paths, typeof payload?.cwd === 'string' ? payload.cwd : '');
-  }
-
   return {
-    kind: classifyTool(toolName),
+    kind,
     toolName,
-    paths: Array.from(paths),
+    paths: [],
+    createdPaths: [],
   };
 }
 
@@ -213,14 +557,16 @@ function main() {
 
     const convId = typeof payload?.conversationId === 'string' ? payload.conversationId.trim() : '';
     if (CONV_ID_RE.test(convId)) {
-      const { kind, toolName, paths } = extractPathsFromHook(payload);
+      const { kind, toolName, paths, createdPaths } = extractPathsFromHook(payload);
       const entry = {
+        schemaVersion: 2,
         ts: new Date().toISOString(),
         event: String(payload?.hookEventName || ''),
         convId,
         tool: toolName,
         kind,
         paths,
+        ...(createdPaths.length > 0 ? { createdPaths } : {}),
         cwd: typeof payload?.cwd === 'string' ? payload.cwd : '',
         transcriptPath: typeof payload?.transcriptPath === 'string' ? payload.transcriptPath : '',
         workspacePaths: Array.isArray(payload?.workspacePaths) ? payload.workspacePaths : [],

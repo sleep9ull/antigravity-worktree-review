@@ -26,6 +26,7 @@ interface WorktreeCardProps {
 
 const SOURCE_LABELS: Record<string, string> = {
   pinned: 'Pinned',
+  created: 'Created',
   edited: 'Edited',
   command: 'Cmd',
   read: 'Read',
