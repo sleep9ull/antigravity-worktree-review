@@ -240,13 +240,13 @@ textarea {
 .stat-add {
   color: var(--text-success);
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .stat-del {
   color: var(--text-danger);
   font-family: var(--font-mono);
-  font-weight: 600;
+  font-weight: 400;
 }
 
 .add-worktree-bar {
