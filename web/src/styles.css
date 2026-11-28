@@ -556,6 +556,13 @@ textarea {
   word-break: break-all;
   line-height: 1.35;
   flex: 1;
+  opacity: 0.68;
+  transition: opacity 0.12s ease;
+}
+
+.wt-path-btn:hover .wt-path-text,
+.wt-path-btn.copied .wt-path-text {
+  opacity: 1;
 }
 
 .wt-meta-row {
@@ -853,7 +860,7 @@ textarea {
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
-  font-size: 14.5px;
+  font-size: 12px;
 }
 
 .file-touched-dot {
