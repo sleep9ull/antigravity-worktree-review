@@ -89,7 +89,6 @@ export const App: React.FC = () => {
   const [overview, setOverview] = useState<SessionOverview | null>(null);
   const [prs, setPrs] = useState<Record<string, PrLookupResult>>({});
   const [loading, setLoading] = useState(false);
-  const [prLoading, setPrLoading] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [banner, setBanner] = useState<{ kind: 'error' | 'info'; text: string } | null>(null);
 
@@ -137,7 +136,6 @@ export const App: React.FC = () => {
       return;
     }
 
-    setPrLoading(true);
     try {
       const app = getMcpApp();
       const res = await app.callServerTool({
@@ -150,8 +148,6 @@ export const App: React.FC = () => {
       }
     } catch {
       // PR status is supplementary; avoid noisy errors
-    } finally {
-      setPrLoading(false);
     }
   }, []);
 
@@ -633,9 +629,7 @@ export const App: React.FC = () => {
         selectedSessionId={selectedSessionId}
         followLatest={prefs.followLatest}
         diffMode={prefs.diffMode}
-        overview={overview}
         loading={loading}
-        prLoading={prLoading}
         onSelectSession={(id) => void handleSelectSession(id)}
         onToggleFollowLatest={() => void handleToggleFollowLatest()}
         onChangeDiffMode={(m) => void handleChangeDiffMode(m)}

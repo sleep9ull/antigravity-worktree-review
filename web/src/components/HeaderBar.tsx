@@ -1,14 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import type { SessionItem, SessionOverview } from '../types';
+import type { SessionItem } from '../types';
 
 interface HeaderBarProps {
   sessions: SessionItem[];
   selectedSessionId: string;
   followLatest: boolean;
   diffMode: 'uncommitted' | 'branch';
-  overview: SessionOverview | null;
   loading: boolean;
-  prLoading: boolean;
   onSelectSession: (id: string) => void;
   onToggleFollowLatest: () => void;
   onChangeDiffMode: (mode: 'uncommitted' | 'branch') => void;
@@ -21,9 +19,7 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   selectedSessionId,
   followLatest,
   diffMode,
-  overview,
   loading,
-  prLoading,
   onSelectSession,
   onToggleFollowLatest,
   onChangeDiffMode,
@@ -79,19 +75,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
     });
     return groups;
   }, [sessions]);
-
-  const activeSession = useMemo(
-    () => sessions.find((s) => s.id === selectedSessionId) ?? null,
-    [sessions, selectedSessionId],
-  );
-
-  const totals = overview?.totals ?? {
-    repos: 0,
-    linkedWorktrees: 0,
-    files: 0,
-    added: 0,
-    deleted: 0,
-  };
 
   return (
     <header className="header-bar">
@@ -163,29 +146,6 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
         >
           + Worktree
         </button>
-      </div>
-
-      <div className="totals-strip">
-        <div className="totals-counts">
-          <span>
-            <strong>{totals.repos}</strong> repo{totals.repos === 1 ? '' : 's'}
-            {totals.linkedWorktrees > 0 ? ` (${totals.linkedWorktrees} worktree)` : ''}
-          </span>
-          <span>
-            <strong>{totals.files}</strong> file{totals.files === 1 ? '' : 's'}
-          </span>
-          <span className="stat-add">+{totals.added}</span>
-          <span className="stat-del">-{totals.deleted}</span>
-        </div>
-        <div className="muted" style={{ fontSize: '11px' }}>
-          {prLoading
-            ? 'Checking PRs…'
-            : activeSession
-              ? `${activeSession.projectName} · ${activeSession.id.slice(0, 8)}`
-              : selectedSessionId
-                ? `Session ${selectedSessionId.slice(0, 8)}`
-                : ''}
-        </div>
       </div>
 
       {showAdd && (
