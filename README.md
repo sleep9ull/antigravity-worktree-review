@@ -7,7 +7,7 @@
 **Multi-repository & custom `git worktree` review side panel for Antigravity App.**
 
 <p>
-  <a href="https://github.com/sleep9ull/antigravity-worktree-review/blob/main/package.json"><img src="https://img.shields.io/github/package-json/v/sleep9ull/antigravity-worktree-review?style=flat-square&color=4F46E5" alt="Version" /></a>
+  <a href="https://github.com/sleep9ull/antigravity-worktree-review/releases"><img src="https://img.shields.io/github/v/release/sleep9ull/antigravity-worktree-review?style=flat-square&color=4F46E5" alt="Release" /></a>
   <a href="https://github.com/modelcontextprotocol/ext-apps"><img src="https://img.shields.io/badge/MCP-App-10B981?style=flat-square" alt="MCP App" /></a>
   <img src="https://img.shields.io/badge/Antigravity-v2.34%2B-6366F1?style=flat-square" alt="Antigravity v2.34+" />
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" /></a>
@@ -53,9 +53,9 @@ When working across multiple repos in one conversation—or creating `git worktr
   - Clean 2-tier **Stacked / Split** diff viewer displaying repo breadcrumb navigation, **`Open ↗`** (opens the source file in Antigravity's native side editor), human-readable **`Lines X–Y`** hunk separators (with raw Git `@@ ... @@` on hover), and color-coded `+`/`-` prefixes.
   - Hover any diff line and click **`+`** to write **inline review comments**, then click **Attach to Prompt** or **Send to Chat** in the comment tray to hand feedback directly back to the agent.
 
-- **Silent Self-Update Checker**
-  - Automatically checks the plugin repository in the background when opening the panel, returning to the tab, or clicking **`Refresh`**.
-  - A subtle bottom-left capsule displays **`up to date`** normally and switches to a clickable **`↑ update`** pill whenever upstream commits are available (`git pull --ff-only` + automatic rebuild).
+- **Silent Self-Update Checker (Release-Based)**
+  - Automatically checks GitHub release tags (`vX.Y.Z`) in the background when opening the panel, returning to the tab, or clicking **`Refresh`**.
+  - A subtle bottom-left capsule displays **`v0.1.0 · up to date`** normally and switches to a clickable **`↑ update vX.Y.Z`** pill whenever a newer release tag is published (fast-forwards to the release tag + automatic rebuild).
 
 ---
 
@@ -101,7 +101,7 @@ npm run link:plugin
 3. **Inspect Diffs & Send Feedback**:
    - Click any file row to open its diff viewer (`Stacked` or `Split`), use **`Open ↗`** to jump to the native file tab, or add line-level comments (`Attach to Prompt` / `Send to Chat`).
 4. **Stay Up to Date**:
-   - When updates exist, click **`↑ update`** in the bottom-left capsule. If backend server files changed, restart the MCP server under **Customizations > Installed > Worktree Review > MCP > Restart** and reopen the panel.
+   - When a new release is published, click **`↑ update vX.Y.Z`** in the bottom-left capsule. If backend server files changed, restart the MCP server under **Customizations > Installed > Worktree Review > MCP > Restart** and reopen the panel.
 
 ---
 

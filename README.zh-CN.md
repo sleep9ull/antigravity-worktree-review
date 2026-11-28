@@ -7,7 +7,7 @@
 **专为 Antigravity App 打造的多仓库与自定义 `git worktree` 侧边栏 Review 插件。**
 
 <p>
-  <a href="https://github.com/sleep9ull/antigravity-worktree-review/blob/main/package.json"><img src="https://img.shields.io/github/package-json/v/sleep9ull/antigravity-worktree-review?style=flat-square&color=4F46E5" alt="Version" /></a>
+  <a href="https://github.com/sleep9ull/antigravity-worktree-review/releases"><img src="https://img.shields.io/github/v/release/sleep9ull/antigravity-worktree-review?style=flat-square&color=4F46E5" alt="Release" /></a>
   <a href="https://github.com/modelcontextprotocol/ext-apps"><img src="https://img.shields.io/badge/MCP-App-10B981?style=flat-square" alt="MCP App" /></a>
   <img src="https://img.shields.io/badge/Antigravity-v2.34%2B-6366F1?style=flat-square" alt="Antigravity v2.34+" />
   <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" /></a>
@@ -53,9 +53,9 @@
   - 两层式 **Stacked / Split** Diff 视图：顶部为轻量化导航（`← Files`、仓库名、模式标识与 **`Open ↗`** 在 Antigravity 编辑器侧栏打开源文件）及带图标的文件名与增删统计；代码区域使用简洁直观的 **`Lines X–Y`** 块定位分隔头（悬停可查看原始 `@@ ... @@`）与色标 `+`/`-` 前缀。
   - 悬停任意代码行点击 **`+`** 添加 **行级 Review 评论**，并通过底部评论栏一键 **Attach to Prompt** 或 **Send to Chat** 发回 Agent 执行修改。
 
-- **静默自动检查与左下角胶囊更新**
-  - 在打开面板、切回标签页或点击 **`Refresh`** 时自动在后台检查插件上游是否有新版本，无需手动触发检查。
-  - 面板左下角提供圆角胶囊状态按钮：平时显示 **`up to date`**，检测到可更新提交时自动切换为可点击的 **`↑ update`** 胶囊，点击即可自动 `git pull --ff-only` 并重新构建。
+- **静默自动检测 Release 与左下角胶囊升级**
+  - 在打开面板、切回标签页或点击 **`Refresh`** 时自动在后台对比 GitHub Release 版本标签（`vX.Y.Z`），日常文档或未发版提交不会频繁打扰。
+  - 面板左下角提供圆角胶囊状态按钮：平时显示 **`v0.1.0 · up to date`**，检测到新版本发布时自动切换为可点击的 **`↑ update vX.Y.Z`** 胶囊，点击即可更新到对应发行版本并重新构建。
 
 ---
 
@@ -103,7 +103,7 @@ npm run link:plugin
 3. **Diff Review 与行级评论**：
    - 点击任意文件进入 Diff 详情页（支持 **Stacked / Split** 视图），可通过 **`Open ↗`** 在原生编辑器中打开；悬停代码行点击 `+` 撰写评论后，用 **Attach to Prompt** 或 **Send to Chat** 反馈给 Agent。
 4. **插件升级**：
-   - 当左下角胶囊变为 **`↑ update`** 时点击即可自动拉取并重新构建；若更新包含服务端变动，按提示在 **Customizations > Installed > Worktree Review > MCP > Restart** 重启 MCP 服务并重开面板即可。
+   - 当有新版本发布且左下角胶囊变为 **`↑ update vX.Y.Z`** 时点击即可自动拉取并重新构建；若更新包含服务端变动，按提示在 **Customizations > Installed > Worktree Review > MCP > Restart** 重启 MCP 服务并重开面板即可。
 
 ---
 
