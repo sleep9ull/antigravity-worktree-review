@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -263,14 +272,21 @@ async function run() {
 
     const annDir = join(appDataDir, 'annotations');
     mkdirSync(annDir, { recursive: true });
+    const convAnnPath = join(annDir, `${convId}.pbtxt`);
+    const otherAnnPath = join(annDir, `${convOtherRunning}.pbtxt`);
+    // Both share the exact same last_user_view_time (as Antigravity writes when switching tabs);
+    // the newly focused tab's annotation file has the newer mtime.
     writeFileSync(
-      join(annDir, `${convId}.pbtxt`),
+      convAnnPath,
       `title:"Polish Onboarding Flow"  last_user_view_time:{seconds:1795823000  nanos:500000000}  side_question_cascade_ids:"${sideQuestionId}"  plan_execute:true`,
     );
     writeFileSync(
-      join(annDir, `${convOtherRunning}.pbtxt`),
-      `title:"Background Running Session"  last_user_view_time:{seconds:1795821000  nanos:0}  plan_execute:true`,
+      otherAnnPath,
+      `title:"Background Running Session"  last_user_view_time:{seconds:1795823000  nanos:500000000}  plan_execute:true`,
     );
+    const nowSec = Date.now() / 1000;
+    utimesSync(otherAnnPath, nowSec - 5, nowSec - 5);
+    utimesSync(convAnnPath, nowSec, nowSec);
 
     // 5. Connect real MCP Client over stdio to server/index.mjs
     const transport = new StdioClientTransport({

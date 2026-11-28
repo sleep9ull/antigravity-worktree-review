@@ -5,7 +5,12 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
-import { cleanCandidatePath, discoverWorktreesForSession, listSessions } from './discovery.mjs';
+import {
+  cleanCandidatePath,
+  discoverWorktreesForSession,
+  isMoreRecentlyViewed,
+  listSessions,
+} from './discovery.mjs';
 import { getFileDiff, getWorktreeStatus, resolveWorktreeInfo, runGitAction } from './git.mjs';
 import { getPrStatusForWorktrees } from './github.mjs';
 import {
@@ -107,16 +112,8 @@ function resolveDefaultSessionId(sessions) {
   if (!Array.isArray(sessions) || sessions.length === 0) return '';
   let bestViewed = null;
   for (const s of sessions) {
-    if ((s.lastViewedMs || 0) > 0) {
-      if (
-        !bestViewed ||
-        s.lastViewedMs > bestViewed.lastViewedMs ||
-        (s.lastViewedMs === bestViewed.lastViewedMs &&
-          s.runState === 'RUN_STATE_RUNNING' &&
-          bestViewed.runState !== 'RUN_STATE_RUNNING')
-      ) {
-        bestViewed = s;
-      }
+    if (isMoreRecentlyViewed(s, bestViewed)) {
+      bestViewed = s;
     }
   }
   if (bestViewed) return bestViewed.id;
@@ -125,6 +122,22 @@ function resolveDefaultSessionId(sessions) {
   const withHooks = sessions.find((s) => s.hasHookEvents || s.pinnedCount > 0);
   if (withHooks) return withHooks.id;
   return sessions[0].id;
+}
+
+function extractMetaConversationId(extra) {
+  const candidates = [
+    extra?._meta?.conversationId,
+    extra?._meta?.conversation_id,
+    extra?._meta?.cascadeId,
+    extra?._meta?.['com.google.antigravity/conversationId'],
+    extra?.requestInfo?.conversationId,
+  ];
+  for (const c of candidates) {
+    if (typeof c === 'string' && CONV_ID_RE.test(c.trim())) {
+      return c.trim();
+    }
+  }
+  return '';
 }
 
 function formatOverviewText(overview) {
@@ -229,13 +242,14 @@ server.registerTool(
       },
     },
   },
-  async (args = {}) => {
+  async (args = {}, extra = {}) => {
     const sessions = await listSessions(dataDir, 60);
     const requestedId =
       typeof args?.conversation_id === 'string' && CONV_ID_RE.test(args.conversation_id.trim())
         ? args.conversation_id.trim()
         : '';
-    const targetConvId = requestedId || resolveDefaultSessionId(sessions);
+    const targetConvId =
+      requestedId || extractMetaConversationId(extra) || resolveDefaultSessionId(sessions);
 
     if (targetConvId && Array.isArray(args?.worktrees)) {
       for (const rawPath of args.worktrees) {

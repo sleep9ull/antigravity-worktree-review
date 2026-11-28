@@ -36,19 +36,38 @@ function applyThemeContext(ctx: Partial<McpUiHostContext> | undefined) {
   }
 }
 
+function compareAnnotationMtimeNs(aNs?: string, bNs?: string): number {
+  const a = typeof aNs === 'string' && /^\d+$/.test(aNs) ? aNs.replace(/^0+/, '') || '0' : '0';
+  const b = typeof bNs === 'string' && /^\d+$/.test(bNs) ? bNs.replace(/^0+/, '') || '0' : '0';
+  if (a.length !== b.length) return a.length > b.length ? 1 : -1;
+  if (a === b) return 0;
+  return a > b ? 1 : -1;
+}
+
 function pickDefaultSessionId(sessions: SessionItem[]): string {
   if (sessions.length === 0) return '';
   let bestViewed: SessionItem | null = null;
   for (const s of sessions) {
     const viewedMs = s.lastViewedMs ?? 0;
     if (viewedMs > 0) {
-      if (
-        !bestViewed ||
-        viewedMs > (bestViewed.lastViewedMs ?? 0) ||
-        (viewedMs === (bestViewed.lastViewedMs ?? 0) &&
-          s.runState === 'RUN_STATE_RUNNING' &&
-          bestViewed.runState !== 'RUN_STATE_RUNNING')
-      ) {
+      let isBetter = false;
+      if (!bestViewed) {
+        isBetter = true;
+      } else {
+        const bestViewedMs = bestViewed.lastViewedMs ?? 0;
+        if (viewedMs !== bestViewedMs) {
+          isBetter = viewedMs > bestViewedMs;
+        } else {
+          const mtimeCmp = compareAnnotationMtimeNs(s.annotationMtimeNs, bestViewed.annotationMtimeNs);
+          if (mtimeCmp !== 0) {
+            isBetter = mtimeCmp > 0;
+          } else {
+            isBetter =
+              s.runState === 'RUN_STATE_RUNNING' && bestViewed.runState !== 'RUN_STATE_RUNNING';
+          }
+        }
+      }
+      if (isBetter) {
         bestViewed = s;
       }
     }

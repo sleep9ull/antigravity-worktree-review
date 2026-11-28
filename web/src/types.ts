@@ -7,6 +7,7 @@ export interface SessionItem {
   updatedAt: string;
   lastViewedMs?: number;
   lastViewedAt?: string;
+  annotationMtimeNs?: string;
   hasHookEvents: boolean;
   hasTranscript: boolean;
   pinnedCount: number;

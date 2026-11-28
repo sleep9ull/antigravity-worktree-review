@@ -686,12 +686,52 @@ function loadProjectNames() {
   return map;
 }
 
+export function compareAnnotationMtimeNs(aNs, bNs) {
+  const a =
+    typeof aNs === 'string' && /^\d+$/.test(aNs) ? aNs.replace(/^0+/, '') || '0' : '0';
+  const b =
+    typeof bNs === 'string' && /^\d+$/.test(bNs) ? bNs.replace(/^0+/, '') || '0' : '0';
+  if (a.length !== b.length) return a.length > b.length ? 1 : -1;
+  if (a === b) return 0;
+  return a > b ? 1 : -1;
+}
+
+export function isMoreRecentlyViewed(candidate, currentBest) {
+  const cViewed = Number(candidate?.lastViewedMs || 0);
+  if (cViewed <= 0) return false;
+  if (!currentBest) return true;
+  const bViewed = Number(currentBest?.lastViewedMs || 0);
+  if (cViewed !== bViewed) return cViewed > bViewed;
+  const mtimeCmp = compareAnnotationMtimeNs(
+    candidate?.annotationMtimeNs,
+    currentBest?.annotationMtimeNs,
+  );
+  if (mtimeCmp !== 0) return mtimeCmp > 0;
+  return (
+    candidate?.runState === 'RUN_STATE_RUNNING' &&
+    currentBest?.runState !== 'RUN_STATE_RUNNING'
+  );
+}
+
 function readAnnotationMeta(appDataDir, conversationId) {
-  const result = { title: '', archived: false, lastViewedMs: 0, sideQuestionIds: [] };
+  const result = {
+    title: '',
+    archived: false,
+    lastViewedMs: 0,
+    annotationMtimeNs: '0',
+    sideQuestionIds: [],
+  };
   if (!CONV_ID_RE.test(conversationId)) return result;
   const pbtxtPath = join(appDataDir, 'annotations', `${conversationId}.pbtxt`);
   if (!existsSync(pbtxtPath)) return result;
   try {
+    try {
+      const stNs = statSync(pbtxtPath, { bigint: true });
+      result.annotationMtimeNs = stNs.mtimeNs.toString();
+    } catch {
+      const stMs = statSync(pbtxtPath);
+      result.annotationMtimeNs = String(Math.round(stMs.mtimeMs * 1e6));
+    }
     const raw = readFileSync(pbtxtPath, 'utf8');
     const titleMatch = /(?:^|\s)title:\s*"((?:[^"\\]|\\.)*)"/.exec(raw);
     if (titleMatch) {
@@ -710,7 +750,7 @@ function readAnnotationMeta(appDataDir, conversationId) {
     if (viewMatch) {
       const sec = Number(viewMatch[1]) || 0;
       const ns = Number(viewMatch[2]) || 0;
-      result.lastViewedMs = sec * 1000 + Math.floor(ns / 1e6);
+      result.lastViewedMs = sec * 1000 + ns / 1e6;
     }
     for (const m of raw.matchAll(/side_question_cascade_ids:\s*"([^"]+)"/g)) {
       if (m[1]) result.sideQuestionIds.push(m[1]);
@@ -752,10 +792,18 @@ function scanRecentAnnotations(appDataDir, maxFiles = 80) {
         sideQuestionIds.add(sqId);
       }
       if (!meta.archived && meta.lastViewedMs > 0) {
-        viewedCandidates.push({ id: f.id, lastViewedMs: meta.lastViewedMs, meta });
+        viewedCandidates.push({
+          id: f.id,
+          lastViewedMs: meta.lastViewedMs,
+          annotationMtimeNs: meta.annotationMtimeNs,
+          meta,
+        });
       }
     }
-    viewedCandidates.sort((a, b) => b.lastViewedMs - a.lastViewedMs);
+    viewedCandidates.sort((a, b) => {
+      if (b.lastViewedMs !== a.lastViewedMs) return b.lastViewedMs - a.lastViewedMs;
+      return compareAnnotationMtimeNs(b.annotationMtimeNs, a.annotationMtimeNs);
+    });
   } catch {
     // ignore readdir failure
   }
@@ -910,6 +958,7 @@ export async function listSessions(dataDir, limit = 60) {
       updatedMs,
       lastViewedMs: ann.lastViewedMs || 0,
       lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
+      annotationMtimeNs: ann.annotationMtimeNs || '0',
       hasHookEvents: false,
       hasTranscript: false,
       pinnedCount: Array.isArray(state.pinnedWorktrees[id]) ? state.pinnedWorktrees[id].length : 0,
@@ -967,6 +1016,7 @@ export async function listSessions(dataDir, limit = 60) {
         updatedMs,
         lastViewedMs: ann.lastViewedMs || 0,
         lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
+        annotationMtimeNs: ann.annotationMtimeNs || '0',
         hasHookEvents: false,
         hasTranscript: existsSync(transcriptPath),
         pinnedCount,
@@ -1002,6 +1052,7 @@ export async function listSessions(dataDir, limit = 60) {
         updatedMs: hf.mtimeMs,
         lastViewedMs: ann.lastViewedMs || 0,
         lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
+        annotationMtimeNs: ann.annotationMtimeNs || '0',
         hasHookEvents: true,
         hasTranscript: existsSync(transcriptPath),
         pinnedCount,
@@ -1052,6 +1103,7 @@ export async function listSessions(dataDir, limit = 60) {
             updatedMs: st.mtimeMs,
             lastViewedMs: ann.lastViewedMs || 0,
             lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
+            annotationMtimeNs: ann.annotationMtimeNs || '0',
             hasHookEvents: false,
             hasTranscript: true,
             pinnedCount,
@@ -1078,6 +1130,7 @@ export async function listSessions(dataDir, limit = 60) {
         updatedMs: 0,
         lastViewedMs: ann.lastViewedMs || 0,
         lastViewedAt: ann.lastViewedMs ? new Date(ann.lastViewedMs).toISOString() : '',
+        annotationMtimeNs: ann.annotationMtimeNs || '0',
         hasHookEvents: false,
         hasTranscript: false,
         pinnedCount: paths.length,
@@ -1100,7 +1153,7 @@ export async function listSessions(dataDir, limit = 60) {
   // Guarantee the most recently viewed session is always included in the slice
   let mostViewed = null;
   for (const s of sessions) {
-    if ((s.lastViewedMs || 0) > 0 && (!mostViewed || s.lastViewedMs > mostViewed.lastViewedMs)) {
+    if (isMoreRecentlyViewed(s, mostViewed)) {
       mostViewed = s;
     }
   }
