@@ -390,14 +390,6 @@ textarea {
   flex-shrink: 1;
 }
 
-.wt-chevron {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  flex-shrink: 0;
-}
-
 .wt-repo-name {
   overflow: hidden;
   text-overflow: ellipsis;

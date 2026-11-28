@@ -504,7 +504,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         >
           <div className="wt-title-left">
             <span className="wt-collapse-btn">
-              <span className="wt-chevron">{collapsed ? '▸' : '▾'}</span>
               <span className="wt-repo-name">{worktree.repoName}</span>
             </span>
 
