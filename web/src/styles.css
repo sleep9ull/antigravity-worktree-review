@@ -404,6 +404,37 @@ textarea {
   border: 1px solid var(--border-primary);
 }
 
+.badge-git-staged {
+  background: var(--bg-success);
+  color: var(--text-success);
+  flex-shrink: 0;
+}
+
+.badge-git-unstaged {
+  background: var(--bg-warning);
+  color: var(--text-warning);
+  flex-shrink: 0;
+}
+
+.badge-git-untracked {
+  background: var(--bg-info);
+  color: var(--text-info);
+  flex-shrink: 0;
+}
+
+.badge-git-conflict {
+  background: var(--bg-danger);
+  color: var(--text-danger);
+  flex-shrink: 0;
+}
+
+.badge-git-clean {
+  background: var(--bg-tertiary);
+  color: var(--text-tertiary);
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
 .wt-path-row {
   display: flex;
   width: 100%;
@@ -511,6 +542,8 @@ textarea {
 
 .wt-card.minimal .badge-branch {
   max-width: 100%;
+  min-width: 0;
+  flex-shrink: 1;
   white-space: nowrap;
   overflow: hidden;
 }

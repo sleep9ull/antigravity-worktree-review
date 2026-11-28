@@ -166,7 +166,8 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const isBusy = busyAction !== null && busyAction.startsWith(`${worktree.worktreePath}::`);
 
   const behindBaseCount = worktree.behindBase ?? 0;
-  const hasConflictedFiles = worktree.files.some((f) => f.conflicted);
+  const conflictedCount = worktree.files.filter((f) => f.conflicted).length;
+  const hasConflictedFiles = conflictedCount > 0;
 
   const hasUnstagedOrUntracked =
     diffMode === 'uncommitted' &&
@@ -570,6 +571,51 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                   ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
               </span>
             </span>
+
+            {worktree.exists &&
+              !worktree.error &&
+              (diffMode === 'uncommitted' ? (
+                conflictedCount === 0 &&
+                worktree.stagedCount === 0 &&
+                worktree.unstagedCount === 0 &&
+                worktree.untrackedCount === 0 ? (
+                  <span className="badge badge-git-clean" title="Working tree clean">
+                    clean
+                  </span>
+                ) : (
+                  <>
+                    {conflictedCount > 0 && (
+                      <span className="badge badge-git-conflict" title="Conflicted files">
+                        {conflictedCount} conflict{conflictedCount === 1 ? '' : 's'}
+                      </span>
+                    )}
+                    {worktree.stagedCount > 0 && (
+                      <span className="badge badge-git-staged" title="Staged files">
+                        {worktree.stagedCount} staged
+                      </span>
+                    )}
+                    {worktree.unstagedCount > 0 && (
+                      <span className="badge badge-git-unstaged" title="Modified unstaged files">
+                        {worktree.unstagedCount} unstaged
+                      </span>
+                    )}
+                    {worktree.untrackedCount > 0 && (
+                      <span className="badge badge-git-untracked" title="Untracked new files">
+                        {worktree.untrackedCount} untracked
+                      </span>
+                    )}
+                  </>
+                )
+              ) : worktree.files.length > 0 ? (
+                <span className="badge badge-git-unstaged" title="Files changed on branch">
+                  {worktree.files.length} changed
+                </span>
+              ) : (
+                <span className="badge badge-git-clean" title="No branch changes">
+                  clean
+                </span>
+              ))}
+
             {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (
               <span className="badge badge-src" title={`Comparing working tree against merge-base of ${worktree.baseBranch}`}>
                 vs {worktree.baseBranch}
