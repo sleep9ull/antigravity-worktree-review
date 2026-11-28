@@ -124,11 +124,17 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [showAllStaged, setShowAllStaged] = useState(false);
   const [showAllChanges, setShowAllChanges] = useState(false);
   const [showAllBranch, setShowAllBranch] = useState(false);
+  const [stagedCollapsed, setStagedCollapsed] = useState(false);
+  const [changesCollapsed, setChangesCollapsed] = useState(false);
+  const [branchCollapsed, setBranchCollapsed] = useState(false);
 
   useEffect(() => {
     setShowAllStaged(false);
     setShowAllChanges(false);
     setShowAllBranch(false);
+    setStagedCollapsed(false);
+    setChangesCollapsed(false);
+    setBranchCollapsed(false);
     setShowActionsMenu(false);
   }, [worktree.worktreePath, diffMode]);
 
@@ -719,36 +725,67 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             <div className="banner banner-error">{worktree.error}</div>
           )}
 
-          {!worktree.error && worktree.files.length === 0 && (
-            <div className="muted" style={{ padding: '10px', fontSize: '11.5px' }}>
-              Working tree clean ({diffMode === 'branch' ? 'no branch diff' : 'no uncommitted changes'}).
-            </div>
-          )}
+          {!worktree.error &&
+            (diffMode === 'uncommitted' ? (
+              <>
+                {stagedFiles.length > 0 && (
+                  <>
+                    <button
+                      type="button"
+                      className="file-group-label file-group-btn"
+                      aria-expanded={!stagedCollapsed}
+                      onClick={() => setStagedCollapsed((v) => !v)}
+                    >
+                      <span>{stagedCollapsed ? '▸' : '▾'}</span>
+                      <span>Staged Changes ({stagedFiles.length})</span>
+                    </button>
+                    {!stagedCollapsed &&
+                      renderFileSection(stagedFiles, true, showAllStaged, () =>
+                        setShowAllStaged((v) => !v),
+                      )}
+                  </>
+                )}
 
-          {diffMode === 'uncommitted' ? (
-            <>
-              {stagedFiles.length > 0 && (
-                <>
-                  <div className="file-group-label">Staged Changes ({stagedFiles.length})</div>
-                  {renderFileSection(stagedFiles, true, showAllStaged, () =>
-                    setShowAllStaged((v) => !v),
+                {(unstagedFiles.length > 0 || stagedFiles.length === 0) &&
+                  (unstagedFiles.length === 0 ? (
+                    <div className="file-group-label">Changes (0)</div>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="file-group-label file-group-btn"
+                        aria-expanded={!changesCollapsed}
+                        onClick={() => setChangesCollapsed((v) => !v)}
+                      >
+                        <span>{changesCollapsed ? '▸' : '▾'}</span>
+                        <span>Changes ({unstagedFiles.length})</span>
+                      </button>
+                      {!changesCollapsed &&
+                        renderFileSection(unstagedFiles, false, showAllChanges, () =>
+                          setShowAllChanges((v) => !v),
+                        )}
+                    </>
+                  ))}
+              </>
+            ) : worktree.files.length === 0 ? (
+              <div className="file-group-label">Changes (0)</div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="file-group-label file-group-btn"
+                  aria-expanded={!branchCollapsed}
+                  onClick={() => setBranchCollapsed((v) => !v)}
+                >
+                  <span>{branchCollapsed ? '▸' : '▾'}</span>
+                  <span>Changes ({worktree.files.length})</span>
+                </button>
+                {!branchCollapsed &&
+                  renderFileSection(worktree.files, false, showAllBranch, () =>
+                    setShowAllBranch((v) => !v),
                   )}
-                </>
-              )}
-              {unstagedFiles.length > 0 && (
-                <>
-                  <div className="file-group-label">Changes ({unstagedFiles.length})</div>
-                  {renderFileSection(unstagedFiles, false, showAllChanges, () =>
-                    setShowAllChanges((v) => !v),
-                  )}
-                </>
-              )}
-            </>
-          ) : (
-            renderFileSection(worktree.files, false, showAllBranch, () =>
-              setShowAllBranch((v) => !v),
-            )
-          )}
+              </>
+            ))}
         </div>
       )}
     </section>
