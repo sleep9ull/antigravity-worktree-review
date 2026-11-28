@@ -59,7 +59,7 @@ When working across multiple repos in one conversation—or creating `git worktr
 
 - **Silent Self-Update Checker (Release-Based)**
   - Automatically checks GitHub release tags (`vX.Y.Z`) in the background when opening the panel, returning to the tab, or clicking **`Refresh`**.
-  - A subtle bottom-left capsule displays **`v0.1.0 · up to date`** normally and switches to a clickable **`↑ update vX.Y.Z`** pill whenever a newer release tag is published (fast-forwards to the release tag + automatic rebuild).
+  - A subtle bottom-left capsule displays **`v0.1.1 · up to date`** normally and switches to a clickable **`↑ update vX.Y.Z`** pill whenever a newer release tag is published (fast-forwards to the release tag + automatic rebuild).
 
 ---
 
