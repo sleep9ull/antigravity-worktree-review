@@ -312,12 +312,6 @@ textarea {
   gap: 8px;
 }
 
-.workspace-body.wide .repo-list-pane {
-  flex: 0 0 380px;
-  max-width: 44%;
-  border-right: 1px solid var(--border-primary);
-}
-
 .diff-pane {
   flex: 1;
   min-width: 0;

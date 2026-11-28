@@ -12,7 +12,6 @@ interface DiffViewerProps {
   diff: FileDiffPayload | null;
   loading: boolean;
   error: string | null;
-  isNarrow: boolean;
   comments: ReviewComment[];
   onBack: () => void;
   onChangeLayout: (layout: 'stacked' | 'split') => void;
@@ -38,7 +37,6 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   diff,
   loading,
   error,
-  isNarrow,
   comments,
   onBack,
   onChangeLayout,
@@ -109,11 +107,9 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     <div className="diff-pane">
       <div className="diff-header">
         <div className="diff-title">
-          {isNarrow && (
-            <button type="button" className="btn btn-xs" onClick={onBack}>
-              ← Files
-            </button>
-          )}
+          <button type="button" className="btn btn-xs" onClick={onBack}>
+            ← Files
+          </button>
           <span className="badge badge-src">{repoName}</span>
           <span className="diff-file-name" title={filePath}>
             {filePath}

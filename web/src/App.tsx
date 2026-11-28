@@ -92,9 +92,6 @@ function getMcpApp(): McpApp {
 }
 
 export const App: React.FC = () => {
-  const shellRef = useRef<HTMLDivElement | null>(null);
-  const [isWide, setIsWide] = useState(false);
-
   const [connected, setConnected] = useState(false);
   const [hostCaps, setHostCaps] = useState<McpUiHostCapabilities | undefined>(undefined);
 
@@ -134,19 +131,6 @@ export const App: React.FC = () => {
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const receivedToolResultRef = useRef(false);
-
-  // Responsive wide vs narrow pane detection
-  useEffect(() => {
-    const el = shellRef.current;
-    if (!el || typeof ResizeObserver === 'undefined') return;
-    const obs = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        setIsWide(entry.contentRect.width >= 820);
-      }
-    });
-    obs.observe(el);
-    return () => obs.disconnect();
-  }, []);
 
   const fetchPrs = useCallback(async (worktrees: SessionOverview['worktrees'], forceRefresh = false) => {
     if (!worktrees || worktrees.length === 0) {
@@ -621,9 +605,6 @@ export const App: React.FC = () => {
     setBanner({ kind: 'info', text: 'Sent review comments to conversation.' });
   };
 
-  const showRepoList = isWide || !selectedFile;
-  const showDiffPane = Boolean(selectedFile);
-
   const worktrees = useMemo(() => overview?.worktrees ?? [], [overview]);
 
   const allExpanded =
@@ -649,7 +630,7 @@ export const App: React.FC = () => {
   };
 
   return (
-    <div ref={shellRef} className="app-shell">
+    <div className="app-shell">
       <HeaderBar
         sessions={sessions}
         selectedSessionId={selectedSessionId}
@@ -677,8 +658,29 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      <div className={`workspace-body ${isWide ? 'wide' : 'narrow'}`}>
-        {showRepoList && (
+      <div className="workspace-body">
+        {selectedFile ? (
+          <DiffViewer
+            worktreePath={selectedFile.worktreePath}
+            repoName={selectedFile.repoName}
+            filePath={selectedFile.filePath}
+            staged={selectedFile.staged}
+            diffMode={prefs.diffMode}
+            diffLayout={prefs.diffLayout}
+            diff={fileDiff}
+            loading={diffLoading}
+            error={diffError}
+            comments={comments}
+            onBack={() => {
+              setSelectedFile(null);
+              setFileDiff(null);
+            }}
+            onChangeLayout={(l) => void handleChangeLayout(l)}
+            onOpenInEditor={(abs) => void handleOpenInEditor(abs)}
+            onAddComment={handleAddComment}
+            onRemoveComment={handleRemoveComment}
+          />
+        ) : (
           <div className="repo-list-pane">
             {!connected && !overview && (
               <div className="empty-state">Connecting to Antigravity…</div>
@@ -713,39 +715,6 @@ export const App: React.FC = () => {
               />
             ))}
           </div>
-        )}
-
-        {showDiffPane && selectedFile ? (
-          <DiffViewer
-            worktreePath={selectedFile.worktreePath}
-            repoName={selectedFile.repoName}
-            filePath={selectedFile.filePath}
-            staged={selectedFile.staged}
-            diffMode={prefs.diffMode}
-            diffLayout={prefs.diffLayout}
-            diff={fileDiff}
-            loading={diffLoading}
-            error={diffError}
-            isNarrow={!isWide}
-            comments={comments}
-            onBack={() => {
-              setSelectedFile(null);
-              setFileDiff(null);
-            }}
-            onChangeLayout={(l) => void handleChangeLayout(l)}
-            onOpenInEditor={(abs) => void handleOpenInEditor(abs)}
-            onAddComment={handleAddComment}
-            onRemoveComment={handleRemoveComment}
-          />
-        ) : (
-          isWide &&
-          worktrees.length > 0 && (
-            <div className="diff-pane">
-              <div className="empty-state" style={{ margin: 'auto' }}>
-                Select a changed file on the left to inspect its diff and add review comments.
-              </div>
-            </div>
-          )
         )}
       </div>
 
