@@ -184,7 +184,14 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           onClick={onToggleExpandAll}
           title={allExpanded ? 'Collapse all repositories' : 'Expand all repositories'}
         >
-          {allExpanded ? 'Collapse All' : 'Expand All'}
+          <span className="header-expand-label">
+            <span className={allExpanded ? '' : 'is-hidden'} aria-hidden={!allExpanded}>
+              Collapse All
+            </span>
+            <span className={allExpanded ? 'is-hidden' : ''} aria-hidden={allExpanded}>
+              Expand All
+            </span>
+          </span>
         </button>
       </div>
     </header>

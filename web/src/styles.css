@@ -110,6 +110,19 @@ textarea {
   flex-shrink: 0;
 }
 
+.header-expand-label {
+  display: inline-grid;
+  place-items: center;
+}
+
+.header-expand-label > span {
+  grid-area: 1 / 1;
+}
+
+.header-expand-label > span.is-hidden {
+  visibility: hidden;
+}
+
 .session-select-wrap {
   display: flex;
   align-items: center;
