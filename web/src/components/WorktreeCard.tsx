@@ -408,34 +408,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const isMinimal = viewMode === 'minimal';
   const showBody = isMinimal ? minimalExpanded : !collapsed;
 
-  const branchBadge = (
-    <span className="badge badge-branch" title={worktree.branch}>
-      <svg
-        width="12"
-        height="12"
-        viewBox="0 0 16 16"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        aria-hidden="true"
-        style={{ flexShrink: 0 }}
-      >
-        <circle cx="4.5" cy="3.5" r="1.75" />
-        <circle cx="4.5" cy="12.5" r="1.75" />
-        <circle cx="11.5" cy="5.5" r="1.75" />
-        <path d="M4.5 5.25v5.5" />
-        <path d="M11.5 7.25c0 2.2-1.8 3.25-7 3.25" />
-      </svg>
-      <span className="wt-branch-label">
-        {worktree.branch}
-        {(worktree.ahead > 0 || worktree.behind > 0) &&
-          ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
-      </span>
-    </span>
-  );
-
   return (
     <section className={`wt-card ${isMinimal ? 'minimal' : ''}`}>
       <div className="wt-header">
@@ -452,18 +424,16 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               <span className="wt-repo-name">{worktree.repoName}</span>
             </button>
 
-            {isMinimal
-              ? branchBadge
-              : worktree.exists &&
-                (worktree.isLinkedWorktree ? (
-                  <span className="badge badge-wt" title="Git linked worktree">
-                    worktree
-                  </span>
-                ) : (
-                  <span className="badge badge-main-repo" title="Main repository working tree">
-                    main repo
-                  </span>
-                ))}
+            {worktree.exists &&
+              (worktree.isLinkedWorktree ? (
+                <span className="badge badge-wt" title="Git linked worktree">
+                  worktree
+                </span>
+              ) : (
+                <span className="badge badge-main-repo" title="Main repository working tree">
+                  main repo
+                </span>
+              ))}
           </div>
 
           <span className="file-stats" style={{ flexShrink: 0 }}>
@@ -507,7 +477,31 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         {!isMinimal && (
           <div className="wt-meta-row">
             <div className="wt-meta-left">
-              {branchBadge}
+              <span className="badge badge-branch" title={worktree.branch}>
+                <svg
+                  width="12"
+                  height="12"
+                  viewBox="0 0 16 16"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  style={{ flexShrink: 0 }}
+                >
+                  <circle cx="4.5" cy="3.5" r="1.75" />
+                  <circle cx="4.5" cy="12.5" r="1.75" />
+                  <circle cx="11.5" cy="5.5" r="1.75" />
+                  <path d="M4.5 5.25v5.5" />
+                  <path d="M11.5 7.25c0 2.2-1.8 3.25-7 3.25" />
+                </svg>
+                <span className="wt-branch-label">
+                  {worktree.branch}
+                  {(worktree.ahead > 0 || worktree.behind > 0) &&
+                    ` (${worktree.ahead > 0 ? `↑${worktree.ahead}` : ''}${worktree.behind > 0 ? ` ↓${worktree.behind}` : ''})`}
+                </span>
+              </span>
 
               {worktree.exists &&
                 !worktree.error &&

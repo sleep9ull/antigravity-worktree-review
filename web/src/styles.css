@@ -531,22 +531,13 @@ textarea {
 }
 
 .wt-card.minimal .wt-collapse-btn {
-  flex-shrink: 0;
-  max-width: 55%;
-}
-
-.wt-card.minimal .badge-branch {
-  max-width: 100%;
   min-width: 0;
   flex-shrink: 1;
-  white-space: nowrap;
-  overflow: hidden;
 }
 
-.wt-card.minimal .wt-branch-label {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.wt-card.minimal .badge-wt,
+.wt-card.minimal .badge-main-repo {
+  flex-shrink: 0;
 }
 
 .actions-menu-wrap {
