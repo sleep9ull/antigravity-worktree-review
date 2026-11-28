@@ -1,8 +1,17 @@
-import { existsSync, openSync, readFileSync, readSync, closeSync, readdirSync, realpathSync, statSync } from 'node:fs';
+import {
+  closeSync,
+  existsSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  readSync,
+  realpathSync,
+  statSync,
+} from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { resolveWorktreeInfo } from './git.mjs';
+import { resolveWorktreeInfo } from './git.js';
 import {
   CONV_ID_RE,
   listHookSessionFiles,
@@ -10,16 +19,92 @@ import {
   readHookEvents,
   readLsEnv,
   resolveAppDataDir,
-} from './storage.mjs';
+} from './storage.js';
+import {
+  type DiscoveredWorktree,
+  getErrorMessage,
+  isRecord,
+  type SessionItem,
+  toStringArray,
+  type WorktreeInfo,
+  type WorktreeSource,
+} from './types.js';
 
-const SOURCE_PRIORITY = {
+const SOURCE_PRIORITY: Record<WorktreeSource, number> = {
   pinned: 0,
   created: 1,
   edited: 2,
   command: 3,
 };
 
-const transcriptCache = new Map();
+interface TranscriptRecord {
+  kind: 'edited' | 'created' | 'command';
+  paths: string[];
+}
+
+interface TranscriptCacheEntry {
+  sig: string;
+  records: TranscriptRecord[];
+}
+
+interface CommandTargets {
+  created: string[];
+  command: string[];
+}
+
+interface AnnotationMeta {
+  title: string;
+  archived: boolean;
+  lastViewedMs: number;
+  annotationMtimeNs: string;
+  sideQuestionIds: string[];
+}
+
+interface ViewedCandidate {
+  id: string;
+  lastViewedMs: number;
+  annotationMtimeNs: string;
+  meta: AnnotationMeta;
+}
+
+interface ConversationSummaryRow {
+  conversation_id: string;
+  title: string;
+  project_id: string;
+  parent_conversation_id: string;
+  status: string;
+  last_modified_time: string;
+}
+
+interface ConversationSummaryDbResult {
+  rows: ConversationSummaryRow[];
+  childIds: Set<string>;
+  extraRows: Map<string, ConversationSummaryRow>;
+}
+
+interface WorktreeObservation {
+  rawPath: string;
+  source: WorktreeSource;
+  isPinned: boolean;
+  requireLinkedWorktree?: boolean;
+}
+
+interface InternalSessionItem extends SessionItem {
+  updatedMs: number;
+}
+
+export interface ViewedComparable {
+  lastViewedMs?: number;
+  annotationMtimeNs?: string;
+  runState?: string;
+}
+
+interface AggregatedWorktreeEntry extends WorktreeInfo {
+  sources: Set<WorktreeSource>;
+  touchedFiles: Set<string>;
+}
+
+const transcriptCache = new Map<string, TranscriptCacheEntry>();
 
 const IGNORED_GEMINI_SUBDIRS = [
   '/.gemini/config',
@@ -33,11 +118,11 @@ const IGNORED_GEMINI_SUBDIRS = [
   '/.gemini/antigravity/code_tracker',
 ];
 
-function isIgnoredGeminiPath(p) {
+function isIgnoredGeminiPath(p: string): boolean {
   return IGNORED_GEMINI_SUBDIRS.some((sub) => p.includes(`${sub}/`) || p.endsWith(sub));
 }
 
-function isIgnoredSystemPath(p) {
+function isIgnoredSystemPath(p: string): boolean {
   return (
     p.startsWith('/dev/') ||
     p.startsWith('/System/') ||
@@ -52,7 +137,7 @@ function isIgnoredSystemPath(p) {
   );
 }
 
-export function cleanCandidatePath(raw) {
+export function cleanCandidatePath(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   let s = raw.trim();
   if (!s) return '';
@@ -67,12 +152,12 @@ export function cleanCandidatePath(raw) {
   return s;
 }
 
-export function unwrapArgString(val) {
+export function unwrapArgString(val: unknown): string {
   if (typeof val !== 'string') return '';
   const trimmed = val.trim();
   if (trimmed.length >= 2 && trimmed.startsWith('"') && trimmed.endsWith('"')) {
     try {
-      const parsed = JSON.parse(trimmed);
+      const parsed: unknown = JSON.parse(trimmed);
       if (typeof parsed === 'string') return parsed;
     } catch {
       // fall back to original string
@@ -81,8 +166,8 @@ export function unwrapArgString(val) {
   return val;
 }
 
-function resolveMaybeRelative(rawToken, baseDir) {
-  let tok = String(rawToken || '').trim().replace(/^['"`]+|['"`]+$/g, '');
+function resolveMaybeRelative(rawToken: string, baseDir: string): string {
+  const tok = String(rawToken || '').trim().replace(/^['"`]+|['"`]+$/g, '');
   if (!tok) return '';
   if (tok.startsWith('~/')) {
     return join(homedir(), tok.slice(2));
@@ -137,8 +222,8 @@ const PKG_MUTATING_SUBCMDS = new Set([
   'unlink',
 ]);
 
-function splitShellSegments(cmd) {
-  const segments = [];
+function splitShellSegments(cmd: string): string[] {
+  const segments: string[] = [];
   let cur = '';
   let inSingle = false;
   let inDouble = false;
@@ -190,8 +275,8 @@ function splitShellSegments(cmd) {
   return segments;
 }
 
-function tokenizeShellSegment(seg) {
-  const tokens = [];
+function tokenizeShellSegment(seg: string): string[] {
+  const tokens: string[] = [];
   let cur = '';
   let inSingle = false;
   let inDouble = false;
@@ -236,10 +321,10 @@ function tokenizeShellSegment(seg) {
   return tokens;
 }
 
-function stripSegmentWrappers(tokens) {
+function stripSegmentWrappers(tokens: readonly string[]): string[] {
   let idx = 0;
   while (idx < tokens.length) {
-    let tok = tokens[idx];
+    const tok = tokens[idx];
     if (tok === '(' || tok === '{') {
       idx++;
       continue;
@@ -263,9 +348,9 @@ function stripSegmentWrappers(tokens) {
   return sliced.filter(Boolean);
 }
 
-export function extractActionableCommandTargets(cmd, baseCwd = '') {
-  const created = new Set();
-  const command = new Set();
+export function extractActionableCommandTargets(cmd: string, baseCwd = ''): CommandTargets {
+  const created = new Set<string>();
+  const command = new Set<string>();
   if (typeof cmd !== 'string' || !cmd.trim()) {
     return { created: [], command: [] };
   }
@@ -305,7 +390,10 @@ export function extractActionableCommandTargets(cmd, baseCwd = '') {
           i++;
           continue;
         }
-        if ((tok === '-c' || tok === '--git-dir' || tok === '--work-tree') && i + 1 < tokens.length) {
+        if (
+          (tok === '-c' || tok === '--git-dir' || tok === '--work-tree') &&
+          i + 1 < tokens.length
+        ) {
           if (tok === '--work-tree') {
             const resolved = resolveMaybeRelative(tokens[i + 1], effectiveBase);
             if (resolved) repoBase = resolved;
@@ -389,7 +477,7 @@ export function extractActionableCommandTargets(cmd, baseCwd = '') {
 
     if (PKG_MANAGERS.has(head)) {
       let pkgTarget = effectiveBase;
-      const pos = [];
+      const pos: string[] = [];
       for (let i = 1; i < tokens.length; i++) {
         const tok = tokens[i];
         if ((tok === '--prefix' || tok === '-C' || tok === '--cwd') && i + 1 < tokens.length) {
@@ -460,9 +548,7 @@ export function extractActionableCommandTargets(cmd, baseCwd = '') {
       } else {
         const pos = tokens.slice(1).filter((t) => !t.startsWith('-'));
         const explicitTargets =
-          head === 'cp' || head === 'mv' || head === 'sed'
-            ? pos.slice(-1)
-            : pos;
+          head === 'cp' || head === 'mv' || head === 'sed' ? pos.slice(-1) : pos;
         for (const p of explicitTargets) {
           const resolved = resolveMaybeRelative(p, '');
           if (resolved) command.add(resolved);
@@ -477,7 +563,7 @@ export function extractActionableCommandTargets(cmd, baseCwd = '') {
   };
 }
 
-function classifyTool(toolName) {
+function classifyTool(toolName: string): 'edited' | 'command' | 'other' {
   const n = String(toolName || '').toLowerCase();
   if (
     n === 'edit_file' ||
@@ -496,7 +582,7 @@ function classifyTool(toolName) {
   return 'other';
 }
 
-function findNearestExistingDir(candidatePath) {
+function findNearestExistingDir(candidatePath: string): string | null {
   let curr = candidatePath;
   for (let i = 0; i < 4; i++) {
     if (existsSync(curr)) {
@@ -515,9 +601,9 @@ function findNearestExistingDir(candidatePath) {
   return null;
 }
 
-function extractTitleFromTranscript(transcriptPath) {
+function extractTitleFromTranscript(transcriptPath: string): string {
   if (!existsSync(transcriptPath)) return '';
-  let fd;
+  let fd: number | undefined;
   try {
     fd = openSync(transcriptPath, 'r');
     const buf = Buffer.alloc(64 * 1024);
@@ -526,8 +612,8 @@ function extractTitleFromTranscript(transcriptPath) {
     for (const line of chunk.split('\n')) {
       if (!line.trim()) continue;
       try {
-        const row = JSON.parse(line);
-        if (row?.type === 'USER_INPUT' && typeof row?.content === 'string') {
+        const row: unknown = JSON.parse(line);
+        if (isRecord(row) && row.type === 'USER_INPUT' && typeof row.content === 'string') {
           let text = row.content
             .replace(/<\/?USER_REQUEST>/g, ' ')
             .replace(/<\/?ADDITIONAL_METADATA>[\s\S]*/g, ' ')
@@ -554,7 +640,7 @@ function extractTitleFromTranscript(transcriptPath) {
   return '';
 }
 
-function parseTranscriptEntries(transcriptPath, forceRescan = false) {
+function parseTranscriptEntries(transcriptPath: string, forceRescan = false): TranscriptRecord[] {
   if (!existsSync(transcriptPath)) return [];
   let st;
   try {
@@ -571,7 +657,7 @@ function parseTranscriptEntries(transcriptPath, forceRescan = false) {
     }
   }
 
-  const records = [];
+  const records: TranscriptRecord[] = [];
   const editKeys = [
     'Path',
     'path',
@@ -581,41 +667,44 @@ function parseTranscriptEntries(transcriptPath, forceRescan = false) {
     'absolutePath',
   ];
 
+  const filterSafe = (candidates: readonly string[]): string[] => {
+    const out = new Set<string>();
+    for (const rawPath of candidates) {
+      const unwrapped = unwrapArgString(rawPath);
+      const cleaned = cleanCandidatePath(unwrapped);
+      if (cleaned && !isIgnoredSystemPath(cleaned)) {
+        out.add(cleaned);
+      }
+    }
+    return Array.from(out);
+  };
+
   try {
     const raw = readFileSync(transcriptPath, 'utf8');
     for (const line of raw.split('\n')) {
       const trimmed = line.trim();
       if (!trimmed) continue;
-      let step;
+      let step: unknown;
       try {
         step = JSON.parse(trimmed);
       } catch {
         continue;
       }
 
-      if (step?.type === 'PLANNER_RESPONSE' && Array.isArray(step?.tool_calls)) {
+      if (isRecord(step) && step.type === 'PLANNER_RESPONSE' && Array.isArray(step.tool_calls)) {
         for (const tc of step.tool_calls) {
-          const kind = classifyTool(tc?.name);
+          if (!isRecord(tc)) continue;
+          const tcName = typeof tc.name === 'string' ? tc.name : '';
+          const kind = classifyTool(tcName);
           if (kind === 'other') continue;
-          const args = tc?.args && typeof tc.args === 'object' ? tc.args : {};
-
-          const filterSafe = (candidates) => {
-            const out = new Set();
-            for (const rawPath of candidates) {
-              const unwrapped = unwrapArgString(rawPath);
-              const cleaned = cleanCandidatePath(unwrapped);
-              if (cleaned && !isIgnoredSystemPath(cleaned)) {
-                out.add(cleaned);
-              }
-            }
-            return Array.from(out);
-          };
+          const args = isRecord(tc.args) ? tc.args : {};
 
           if (kind === 'edited') {
-            const rawEdited = [];
+            const rawEdited: string[] = [];
             for (const k of editKeys) {
-              if (typeof args[k] === 'string') {
-                rawEdited.push(args[k]);
+              const val = args[k];
+              if (typeof val === 'string') {
+                rawEdited.push(val);
               }
             }
             const safeEdited = filterSafe(rawEdited);
@@ -645,8 +734,8 @@ function parseTranscriptEntries(transcriptPath, forceRescan = false) {
         }
       }
     }
-  } catch (err) {
-    console.error('[worktree-review] Failed to parse transcript:', err?.message || err);
+  } catch (err: unknown) {
+    console.error('[worktree-review] Failed to parse transcript:', getErrorMessage(err));
   }
 
   if (transcriptCache.size > 50) {
@@ -657,23 +746,29 @@ function parseTranscriptEntries(transcriptPath, forceRescan = false) {
   return records;
 }
 
-function resolveConfigDir() {
+function resolveConfigDir(): string {
   if (process.env.ANTIGRAVITY_CONFIG_DIR && process.env.ANTIGRAVITY_CONFIG_DIR.trim()) {
     return process.env.ANTIGRAVITY_CONFIG_DIR.trim();
   }
   return join(homedir(), '.gemini', 'config');
 }
 
-function loadProjectNames() {
-  const map = new Map();
+function loadProjectNames(): Map<string, string> {
+  const map = new Map<string, string>();
   const projectsDir = join(resolveConfigDir(), 'projects');
   if (!existsSync(projectsDir)) return map;
   try {
     for (const name of readdirSync(projectsDir)) {
       if (!name.endsWith('.json')) continue;
       try {
-        const raw = JSON.parse(readFileSync(join(projectsDir, name), 'utf8'));
-        if (typeof raw?.id === 'string' && raw.id && typeof raw?.name === 'string' && raw.name) {
+        const raw: unknown = JSON.parse(readFileSync(join(projectsDir, name), 'utf8'));
+        if (
+          isRecord(raw) &&
+          typeof raw.id === 'string' &&
+          raw.id &&
+          typeof raw.name === 'string' &&
+          raw.name
+        ) {
           map.set(raw.id, raw.name);
         }
       } catch {
@@ -686,7 +781,10 @@ function loadProjectNames() {
   return map;
 }
 
-export function compareAnnotationMtimeNs(aNs, bNs) {
+export function compareAnnotationMtimeNs(
+  aNs: string | undefined,
+  bNs: string | undefined,
+): number {
   const a =
     typeof aNs === 'string' && /^\d+$/.test(aNs) ? aNs.replace(/^0+/, '') || '0' : '0';
   const b =
@@ -696,7 +794,10 @@ export function compareAnnotationMtimeNs(aNs, bNs) {
   return a > b ? 1 : -1;
 }
 
-export function isMoreRecentlyViewed(candidate, currentBest) {
+export function isMoreRecentlyViewed(
+  candidate: ViewedComparable | null | undefined,
+  currentBest: ViewedComparable | null | undefined,
+): boolean {
   const cViewed = Number(candidate?.lastViewedMs || 0);
   if (cViewed <= 0) return false;
   if (!currentBest) return true;
@@ -713,8 +814,8 @@ export function isMoreRecentlyViewed(candidate, currentBest) {
   );
 }
 
-function readAnnotationMeta(appDataDir, conversationId) {
-  const result = {
+function readAnnotationMeta(appDataDir: string, conversationId: string): AnnotationMeta {
+  const result: AnnotationMeta = {
     title: '',
     archived: false,
     lastViewedMs: 0,
@@ -736,7 +837,10 @@ function readAnnotationMeta(appDataDir, conversationId) {
     const titleMatch = /(?:^|\s)title:\s*"((?:[^"\\]|\\.)*)"/.exec(raw);
     if (titleMatch) {
       try {
-        result.title = JSON.parse(`"${titleMatch[1]}"`);
+        const parsedTitle: unknown = JSON.parse(`"${titleMatch[1]}"`);
+        if (typeof parsedTitle === 'string') {
+          result.title = parsedTitle;
+        }
       } catch {
         result.title = titleMatch[1].replace(/\\"/g, '"').replace(/\\\\/g, '\\');
       }
@@ -744,9 +848,8 @@ function readAnnotationMeta(appDataDir, conversationId) {
     if (/(?:^|\s)archived:\s*true\b/.test(raw)) {
       result.archived = true;
     }
-    const viewMatch = /last_user_view_time:\s*\{[^}]*?seconds:\s*(\d+)(?:[^}]*?nanos:\s*(\d+))?/.exec(
-      raw,
-    );
+    const viewMatch =
+      /last_user_view_time:\s*\{[^}]*?seconds:\s*(\d+)(?:[^}]*?nanos:\s*(\d+))?/.exec(raw);
     if (viewMatch) {
       const sec = Number(viewMatch[1]) || 0;
       const ns = Number(viewMatch[2]) || 0;
@@ -761,17 +864,21 @@ function readAnnotationMeta(appDataDir, conversationId) {
   return result;
 }
 
-function scanRecentAnnotations(appDataDir, maxFiles = 80) {
-  const annotationCache = new Map();
-  const sideQuestionIds = new Set();
-  const viewedCandidates = [];
+function scanRecentAnnotations(appDataDir: string, maxFiles = 80): {
+  annotationCache: Map<string, AnnotationMeta>;
+  sideQuestionIds: Set<string>;
+  viewedCandidates: ViewedCandidate[];
+} {
+  const annotationCache = new Map<string, AnnotationMeta>();
+  const sideQuestionIds = new Set<string>();
+  const viewedCandidates: ViewedCandidate[] = [];
   const annDir = join(appDataDir, 'annotations');
   if (!existsSync(annDir)) {
     return { annotationCache, sideQuestionIds, viewedCandidates };
   }
 
   try {
-    const files = [];
+    const files: { id: string; mtimeMs: number }[] = [];
     for (const name of readdirSync(annDir)) {
       if (!name.endsWith('.pbtxt')) continue;
       const id = name.slice(0, -'.pbtxt'.length);
@@ -811,10 +918,32 @@ function scanRecentAnnotations(appDataDir, maxFiles = 80) {
   return { annotationCache, sideQuestionIds, viewedCandidates };
 }
 
-async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []) {
+function asString(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+function parseConversationSummaryRow(raw: unknown): ConversationSummaryRow | null {
+  if (!isRecord(raw)) return null;
+  const conversation_id = asString(raw.conversation_id);
+  if (!conversation_id) return null;
+  return {
+    conversation_id,
+    title: asString(raw.title),
+    project_id: asString(raw.project_id),
+    parent_conversation_id: asString(raw.parent_conversation_id),
+    status: asString(raw.status),
+    last_modified_time: asString(raw.last_modified_time),
+  };
+}
+
+async function readConversationSummariesDb(
+  appDataDir: string,
+  limit = 60,
+  extraIds: readonly string[] = [],
+): Promise<ConversationSummaryDbResult> {
   const dbPath = join(appDataDir, 'conversation_summaries.db');
   if (!existsSync(dbPath)) return { rows: [], childIds: new Set(), extraRows: new Map() };
-  let db;
+  let db: InstanceType<typeof import('node:sqlite').DatabaseSync> | undefined;
   try {
     const { DatabaseSync } = await import('node:sqlite');
     db = new DatabaseSync(dbPath, { readOnly: true });
@@ -823,7 +952,7 @@ async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []
     } catch {
       // ignore if unsupported in readOnly mode
     }
-    const rows = db
+    const rawRows = db
       .prepare(
         `SELECT conversation_id, title, project_id, status, last_modified_time
          FROM conversation_summaries
@@ -833,7 +962,13 @@ async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []
       )
       .all(Math.max(limit * 3, 120));
 
-    const childRows = db
+    const rows: ConversationSummaryRow[] = [];
+    for (const r of rawRows) {
+      const parsed = parseConversationSummaryRow(r);
+      if (parsed) rows.push(parsed);
+    }
+
+    const rawChildRows = db
       .prepare(
         `SELECT conversation_id
          FROM conversation_summaries
@@ -841,7 +976,14 @@ async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []
       )
       .all();
 
-    const extraRows = new Map();
+    const childIds = new Set<string>();
+    for (const r of rawChildRows) {
+      if (isRecord(r) && typeof r.conversation_id === 'string' && r.conversation_id) {
+        childIds.add(r.conversation_id);
+      }
+    }
+
+    const extraRows = new Map<string, ConversationSummaryRow>();
     const stmtById = db.prepare(
       `SELECT conversation_id, title, project_id, parent_conversation_id, status, last_modified_time
        FROM conversation_summaries
@@ -849,14 +991,14 @@ async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []
     );
     for (const id of extraIds) {
       if (!id || !CONV_ID_RE.test(id)) continue;
-      const row = stmtById.get(id);
-      if (row) extraRows.set(id, row);
+      const rawRow = stmtById.get(id);
+      const parsed = parseConversationSummaryRow(rawRow);
+      if (parsed) extraRows.set(id, parsed);
     }
 
-    const childIds = new Set(childRows.map((r) => String(r.conversation_id || '')));
     return { rows, childIds, extraRows };
-  } catch (err) {
-    console.error('[worktree-review] Failed to read conversation_summaries.db:', err?.message || err);
+  } catch (err: unknown) {
+    console.error('[worktree-review] Failed to read conversation_summaries.db:', getErrorMessage(err));
     return { rows: [], childIds: new Set(), extraRows: new Map() };
   } finally {
     if (db) {
@@ -869,14 +1011,17 @@ async function readConversationSummariesDb(appDataDir, limit = 60, extraIds = []
   }
 }
 
-function parseTimestampMs(raw) {
+function parseTimestampMs(raw: string): number {
   if (!raw || typeof raw !== 'string') return 0;
   const iso = raw.includes('T') ? raw : raw.replace(' ', 'T');
   const ms = Date.parse(iso);
   return Number.isFinite(ms) ? ms : 0;
 }
 
-async function fetchLsConversations(dataDir, limit = 60) {
+async function fetchLsConversations(
+  dataDir: string,
+  limit = 60,
+): Promise<Record<string, unknown>[]> {
   const lsEnv = readLsEnv(dataDir);
   if (!lsEnv) return [];
 
@@ -897,8 +1042,13 @@ async function fetchLsConversations(dataDir, limit = 60) {
       },
     );
     if (!res.ok) return [];
-    const json = await res.json();
-    return Array.isArray(json?.conversations) ? json.conversations : [];
+    const json: unknown = await res.json();
+    if (!isRecord(json) || !Array.isArray(json.conversations)) return [];
+    const out: Record<string, unknown>[] = [];
+    for (const item of json.conversations) {
+      if (isRecord(item)) out.push(item);
+    }
+    return out;
   } catch {
     return [];
   } finally {
@@ -906,13 +1056,20 @@ async function fetchLsConversations(dataDir, limit = 60) {
   }
 }
 
-export async function listSessions(dataDir, limit = 60) {
+function getNestedString(obj: Record<string, unknown>, key1: string, key2: string): string {
+  const nested = obj[key1];
+  if (!isRecord(nested)) return '';
+  const val = nested[key2];
+  return typeof val === 'string' ? val : '';
+}
+
+export async function listSessions(dataDir: string, limit = 60): Promise<SessionItem[]> {
   const state = loadState(dataDir);
   const appDataDir = resolveAppDataDir(dataDir);
   const brainDir = join(appDataDir, 'brain');
   const projectNames = loadProjectNames();
 
-  const resolveProjectName = (projectId) => {
+  const resolveProjectName = (projectId: string): string => {
     if (!projectId || projectId === 'outside-of-project') return 'No Project';
     return projectNames.get(projectId) || 'No Project';
   };
@@ -927,33 +1084,38 @@ export async function listSessions(dataDir, limit = 60) {
   ]);
 
   const { rows: dbRows, childIds, extraRows } = dbResult;
-  const getAnnotation = (id) => {
-    if (!annotationCache.has(id)) {
-      const meta = readAnnotationMeta(appDataDir, id);
-      annotationCache.set(id, meta);
-      for (const sqId of meta.sideQuestionIds) {
-        sideQuestionIds.add(sqId);
-      }
+  const getAnnotation = (id: string): AnnotationMeta => {
+    const existing = annotationCache.get(id);
+    if (existing) return existing;
+    const meta = readAnnotationMeta(appDataDir, id);
+    annotationCache.set(id, meta);
+    for (const sqId of meta.sideQuestionIds) {
+      sideQuestionIds.add(sqId);
     }
-    return annotationCache.get(id);
+    return meta;
   };
 
-  const byId = new Map();
+  const byId = new Map<string, InternalSessionItem>();
 
   for (const c of lsConversations) {
-    const id = c?.id;
+    const id = typeof c.id === 'string' ? c.id : '';
     if (!id || !CONV_ID_RE.test(id)) continue;
     const ann = getAnnotation(id);
-    const title = ann.title || c?.annotations?.title || c?.state?.summary || id;
-    const projectId = typeof c?.metadata?.projectId === 'string' ? c.metadata.projectId : '';
-    const updatedAt = c?.state?.updateTime || c?.metadata?.createTime || '';
+    const title =
+      ann.title ||
+      getNestedString(c, 'annotations', 'title') ||
+      getNestedString(c, 'state', 'summary') ||
+      id;
+    const projectId = getNestedString(c, 'metadata', 'projectId');
+    const updatedAt =
+      getNestedString(c, 'state', 'updateTime') || getNestedString(c, 'metadata', 'createTime');
     const updatedMs = updatedAt ? Date.parse(updatedAt) || 0 : 0;
     byId.set(id, {
       id,
       title,
       projectId,
       projectName: resolveProjectName(projectId),
-      runState: c?.state?.runState || '',
+      runState: getNestedString(c, 'state', 'runState'),
       updatedAt: updatedAt || (updatedMs ? new Date(updatedMs).toISOString() : ''),
       updatedMs,
       lastViewedMs: ann.lastViewedMs || 0,
@@ -965,7 +1127,7 @@ export async function listSessions(dataDir, limit = 60) {
     });
   }
 
-  const combinedDbRows = [...dbRows];
+  const combinedDbRows: ConversationSummaryRow[] = [...dbRows];
   const seenDbIds = new Set(dbRows.map((r) => r.conversation_id));
   for (const [id, row] of extraRows.entries()) {
     if (!seenDbIds.has(id) && !row.parent_conversation_id) {
@@ -974,7 +1136,7 @@ export async function listSessions(dataDir, limit = 60) {
   }
 
   for (const row of combinedDbRows) {
-    const id = row?.conversation_id;
+    const id = row.conversation_id;
     if (!id || !CONV_ID_RE.test(id)) continue;
     const ann = getAnnotation(id);
     const pinnedCount = Array.isArray(state.pinnedWorktrees[id])
@@ -982,8 +1144,8 @@ export async function listSessions(dataDir, limit = 60) {
       : 0;
     if (ann.archived && pinnedCount === 0) continue;
 
-    const projectId = typeof row.project_id === 'string' ? row.project_id : '';
-    const dbTitle = typeof row.title === 'string' ? row.title.trim() : '';
+    const projectId = row.project_id;
+    const dbTitle = row.title.trim();
     const title = ann.title || dbTitle;
     const runState =
       row.status === 'CASCADE_RUN_STATUS_RUNNING' ? 'RUN_STATE_RUNNING' : 'RUN_STATE_IDLE';
@@ -1151,7 +1313,7 @@ export async function listSessions(dataDir, limit = 60) {
 
   const sliced = sessions.slice(0, limit);
   // Guarantee the most recently viewed session is always included in the slice
-  let mostViewed = null;
+  let mostViewed: InternalSessionItem | null = null;
   for (const s of sessions) {
     if (isMoreRecentlyViewed(s, mostViewed)) {
       mostViewed = s;
@@ -1162,10 +1324,10 @@ export async function listSessions(dataDir, limit = 60) {
     sliced.unshift(mostViewed);
   }
 
-  return sliced.map(({ updatedMs, ...rest }) => rest);
+  return sliced.map(({ updatedMs: _updatedMs, ...rest }) => rest);
 }
 
-function uriToFsPath(rawUri) {
+function uriToFsPath(rawUri: unknown): string {
   if (typeof rawUri !== 'string' || !rawUri.trim()) return '';
   const trimmed = rawUri.trim();
   if (trimmed.startsWith('file://')) {
@@ -1178,11 +1340,14 @@ function uriToFsPath(rawUri) {
   return trimmed.startsWith('/') ? trimmed : '';
 }
 
-async function readSessionWorkspaceUris(appDataDir, conversationId) {
+async function readSessionWorkspaceUris(
+  appDataDir: string,
+  conversationId: string,
+): Promise<string[]> {
   if (!conversationId || !CONV_ID_RE.test(conversationId)) return [];
   const dbPath = join(appDataDir, 'conversation_summaries.db');
   if (!existsSync(dbPath)) return [];
-  let db;
+  let db: InstanceType<typeof import('node:sqlite').DatabaseSync> | undefined;
   try {
     const { DatabaseSync } = await import('node:sqlite');
     db = new DatabaseSync(dbPath, { readOnly: true });
@@ -1194,12 +1359,12 @@ async function readSessionWorkspaceUris(appDataDir, conversationId) {
     const row = db
       .prepare('SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ?')
       .get(conversationId);
-    if (!row || typeof row.workspace_uris !== 'string' || !row.workspace_uris.trim()) {
+    if (!isRecord(row) || typeof row.workspace_uris !== 'string' || !row.workspace_uris.trim()) {
       return [];
     }
-    const parsed = JSON.parse(row.workspace_uris);
+    const parsed: unknown = JSON.parse(row.workspace_uris);
     if (!Array.isArray(parsed)) return [];
-    return parsed.map(uriToFsPath).filter(Boolean);
+    return toStringArray(parsed).map(uriToFsPath).filter(Boolean);
   } catch {
     return [];
   } finally {
@@ -1213,7 +1378,11 @@ async function readSessionWorkspaceUris(appDataDir, conversationId) {
   }
 }
 
-export async function discoverWorktreesForSession(dataDir, conversationId, forceRescan = false) {
+export async function discoverWorktreesForSession(
+  dataDir: string,
+  conversationId: string,
+  forceRescan = false,
+): Promise<DiscoveredWorktree[]> {
   if (!conversationId || !CONV_ID_RE.test(conversationId)) {
     return [];
   }
@@ -1223,11 +1392,13 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
     ? state.pinnedWorktrees[conversationId]
     : [];
   const ignoredSet = new Set(
-    Array.isArray(state.ignoredWorktrees[conversationId]) ? state.ignoredWorktrees[conversationId] : [],
+    Array.isArray(state.ignoredWorktrees[conversationId])
+      ? state.ignoredWorktrees[conversationId]
+      : [],
   );
 
   // Collect candidate observations: { rawPath, source, isPinned, requireLinkedWorktree? }
-  const observations = [];
+  const observations: WorktreeObservation[] = [];
   for (const p of pinnedList) {
     observations.push({ rawPath: p, source: 'pinned', isPinned: true });
   }
@@ -1246,17 +1417,17 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
   let customTranscriptPath = '';
   const hookEvents = readHookEvents(dataDir, conversationId);
   for (const ev of hookEvents) {
-    if (!customTranscriptPath && typeof ev?.transcriptPath === 'string' && ev.transcriptPath) {
+    if (!customTranscriptPath && typeof ev.transcriptPath === 'string' && ev.transcriptPath) {
       customTranscriptPath = ev.transcriptPath;
     }
-    const kind = ev?.kind;
-    const isV2 = Number(ev?.schemaVersion) >= 2;
+    const kind = ev.kind;
+    const isV2 = Number(ev.schemaVersion) >= 2;
 
-    if (kind === 'edited' && Array.isArray(ev?.paths)) {
+    if (kind === 'edited' && Array.isArray(ev.paths)) {
       for (const p of ev.paths) {
         observations.push({ rawPath: p, source: 'edited', isPinned: false });
       }
-    } else if (kind === 'created' && Array.isArray(ev?.paths)) {
+    } else if (kind === 'created' && Array.isArray(ev.paths)) {
       for (const p of ev.paths) {
         observations.push({
           rawPath: p,
@@ -1266,19 +1437,19 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
         });
       }
     } else if (kind === 'command' && isV2) {
-      if (Array.isArray(ev?.createdPaths)) {
+      if (Array.isArray(ev.createdPaths)) {
         for (const p of ev.createdPaths) {
           observations.push({ rawPath: p, source: 'created', isPinned: false });
         }
       }
-      if (Array.isArray(ev?.paths)) {
+      if (Array.isArray(ev.paths)) {
         for (const p of ev.paths) {
           observations.push({ rawPath: p, source: 'command', isPinned: false });
         }
       }
     }
 
-    if (ev?.event === 'SessionStart' && Array.isArray(ev?.workspacePaths)) {
+    if (ev.event === 'SessionStart' && Array.isArray(ev.workspacePaths)) {
       for (const p of ev.workspacePaths) {
         observations.push({
           rawPath: p,
@@ -1311,8 +1482,8 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
   }
 
   // Deduplicate existing directory resolution calls across observations
-  const dirResolutionCache = new Map();
-  const worktreesByRoot = new Map();
+  const dirResolutionCache = new Map<string, WorktreeInfo | null>();
+  const worktreesByRoot = new Map<string, AggregatedWorktreeEntry>();
 
   for (const obs of observations) {
     const cleaned = cleanCandidatePath(obs.rawPath);
@@ -1322,9 +1493,9 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
     const existingDir = findNearestExistingDir(cleaned);
     if (!existingDir) continue;
 
-    let info;
+    let info: WorktreeInfo | null;
     if (dirResolutionCache.has(existingDir)) {
-      info = dirResolutionCache.get(existingDir);
+      info = dirResolutionCache.get(existingDir) ?? null;
     } else {
       info = await resolveWorktreeInfo(existingDir);
       dirResolutionCache.set(existingDir, info);
@@ -1343,8 +1514,8 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
     if (!entry) {
       entry = {
         ...info,
-        sources: new Set(),
-        touchedFiles: new Set(),
+        sources: new Set<WorktreeSource>(),
+        touchedFiles: new Set<string>(),
       };
       worktreesByRoot.set(info.worktreePath, entry);
     }
@@ -1364,14 +1535,14 @@ export async function discoverWorktreesForSession(dataDir, conversationId, force
   }
 
   const rawValues = Array.from(worktreesByRoot.values());
-  const commonDirsWithLinkedWt = new Set();
+  const commonDirsWithLinkedWt = new Set<string>();
   for (const w of rawValues) {
     if (w.isLinkedWorktree && w.gitCommonDir) {
       commonDirsWithLinkedWt.add(w.gitCommonDir);
     }
   }
 
-  const list = rawValues
+  const list: DiscoveredWorktree[] = rawValues
     .filter((w) => {
       if (
         !w.isLinkedWorktree &&

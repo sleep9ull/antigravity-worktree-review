@@ -3,7 +3,7 @@
     "worktree-review": {
       "command": "node",
       "args": [
-        "${PLUGIN_ROOT}/server/index.mjs",
+        "${PLUGIN_ROOT}/dist/server/index.js",
         "--data-dir=${PLUGIN_DATA}",
         "--html=${PLUGIN_ROOT}/web/dist/app.html"
       ]

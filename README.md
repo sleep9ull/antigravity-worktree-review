@@ -11,11 +11,11 @@
 - **三层自动探测非规范路径 Worktree**
   1. **实时 Lifecycle Hooks（`SessionStart` / `PostToolUse` / `Stop`）**：毫秒级记录文件编辑、读写及终端命令中出现的工作目录（`cd`、`git -C`、`git worktree add` 等），不阻塞 Agent 主循环。
   2. **Session Transcript 回溯**：自动解析会话历史 `transcript.jsonl`，补充安装插件前的历史会话记录与对话中提到的路径。
-  3. **显式固定（Pin）与规则协同**：内置 Agent 规则提示（`rules/AGENTS.md`）+ 面板底部 **`Add Worktree Manually`** 入口，支持随时手动绑定任意自定义路径，并自动识别 linked worktree（`WT` 标签）与所属主仓库名。
+  3. **显式固定（Pin）与规则协同**：内置 Agent 规则提示（`rules/AGENTS.md`）+ 面板底部 **`Add Worktree Manually`** 入口，支持随时手动绑定任意自定义路径，并自动识别 linked worktree（`worktree` / `main repo` 标签）与所属主仓库名。
 - **多仓库 & Worktree 聚合看板**
   - 默认自动校准并显示当前最新活跃 Session，顶部支持按项目切换会话并通过 **`Refresh`** 手动刷新与重新校准当前 Session；
   - 支持 **`Normal | Minimal`** 视图切换（`Minimal` 极简模式下每个仓库折叠显示为 2 行紧凑视图，仍可一键复制路径或展开文件列表）；
-  - 分支旁实时显示文件级 Git 状态胶囊（`staged`、`unstaged`、`untracked`、`conflict`、`clean`）、Upstream `↑ahead ↓behind` 与 `+added -deleted` 统计；
+  - 分支旁实时显示文件级 Git 状态胶囊（`staged`、`unstaged`、`untracked`、`conflict`）、Upstream `↑ahead ↓behind` 与 `+added -deleted` 统计；
   - 支持 **`Uncommitted`**（Staged / Changes / Untracked，支持折叠）与 **`Branch`**（基于 `merge-base` 对比主干分支）模式切换。
 - **GitHub PR 状态集成**
   - 通过本地 `gh` CLI 异步拉取每个 repo 当前分支的 PR 编号、状态（Open / Draft / Merged / Closed）、CI Checks 通过率与 Review 结论；点击胶囊即可在浏览器打开对应 PR。
@@ -83,15 +83,22 @@ antigravity-worktree-review/
 ├── install.sh              # 一键安装 / 更新脚本
 ├── assets/logo.svg         # 插件图标
 ├── rules/AGENTS.md         # 引导 Agent 协同登记自定义 worktree 的规则
-├── scripts/track-hook.mjs  # 零依赖毫秒级 Hook 记录器
-├── server/                 # Node.js MCP Server（探测、Git、gh PR、状态持久化）
+├── scripts/track-hook.ts   # 零依赖毫秒级 Hook 记录器 (TypeScript)
+├── server/                 # TypeScript MCP Server（探测、Git、gh PR、状态持久化）
 ├── web/                    # React + Vite + vite-plugin-singlefile 单文件 MCP App UI
-└── test/                   # 端到端集成测试（真实多仓库 + 独立路径 worktree + MCP stdio）
+├── dist/                   # tsc 编译输出（MCP Server 与 Hook 入口）
+└── test/                   # TypeScript 端到端集成测试（真实多仓库 + 独立路径 worktree + MCP stdio）
 ```
 
 常用开发命令：
 
 ```bash
+# 全量类型检查（后端 + 前端）
+npm run typecheck
+
+# 全量构建（后端 TS -> dist/ + 前端 bundle -> web/dist/app.html）
+npm run build
+
 # 仅重新编译前端单文件 bundle (web/dist/app.html)
 npm run build:web
 
@@ -100,7 +107,7 @@ npm test
 ```
 
 - **UI 热更新**：MCP Server 每次打开视图都会实时读取 `web/dist/app.html`，修改前端后只需执行 `npm run build:web` 并关闭重开侧边栏 Tab 即可生效，无需重启 Server。
-- **Server 热更新**：修改 `server/` 代码后，在 Antigravity 的 **Customizations > Installed > Worktree Review > MCP > ⋮ > Restart** 重启 MCP Server 即可。
+- **Server 热更新**：修改 `server/` 代码后执行 `npm run build:server`，再在 Antigravity 的 **Customizations > Installed > Worktree Review > MCP > ⋮ > Restart** 重启 MCP Server 即可。
 
 ---
 

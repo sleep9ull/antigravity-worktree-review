@@ -16,14 +16,22 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import {
+  type FileDiffPayload,
+  isRecord,
+  type SessionItem,
+  type SessionOverview,
+  type UiPrefs,
+  type WorktreeStatus,
+} from '../server/types.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const PLUGIN_ROOT = join(__dirname, '..');
+const PLUGIN_ROOT = join(__dirname, '..', '..');
 const HTML_PATH = join(PLUGIN_ROOT, 'web', 'dist', 'app.html');
-const HOOK_SCRIPT = join(PLUGIN_ROOT, 'scripts', 'track-hook.mjs');
-const SERVER_SCRIPT = join(PLUGIN_ROOT, 'server', 'index.mjs');
+const HOOK_SCRIPT = join(PLUGIN_ROOT, 'dist', 'scripts', 'track-hook.js');
+const SERVER_SCRIPT = join(PLUGIN_ROOT, 'dist', 'server', 'index.js');
 
-function git(cwd, args) {
+function git(cwd: string, args: readonly string[]): string {
   return execFileSync('git', args, {
     cwd,
     encoding: 'utf8',
@@ -37,7 +45,73 @@ function git(cwd, args) {
   }).trim();
 }
 
-async function run() {
+function getNested(obj: unknown, ...keys: readonly string[]): unknown {
+  let cur: unknown = obj;
+  for (const key of keys) {
+    if (!isRecord(cur)) return undefined;
+    cur = cur[key];
+  }
+  return cur;
+}
+
+function getStructuredField(res: unknown, key: string): Record<string, unknown> {
+  assert.ok(isRecord(res), 'Expected MCP response to be an object');
+  const sc = res.structuredContent;
+  assert.ok(isRecord(sc), 'Expected structuredContent to be an object');
+  const value = sc[key];
+  assert.ok(isRecord(value), `Expected structuredContent.${key} to be an object`);
+  return value;
+}
+
+function getOverview(res: unknown): SessionOverview {
+  const ov = getStructuredField(res, 'overview');
+  assert.ok(typeof ov.conversationId === 'string', 'overview.conversationId must be a string');
+  assert.ok(Array.isArray(ov.worktrees), 'overview.worktrees must be an array');
+  assert.ok(isRecord(ov.totals), 'overview.totals must be an object');
+  assert.ok(isRecord(ov.prefs), 'overview.prefs must be an object');
+  return ov as unknown as SessionOverview;
+}
+
+function getSessionsList(res: unknown): SessionItem[] {
+  assert.ok(isRecord(res), 'Expected MCP response to be an object');
+  const sc = res.structuredContent;
+  assert.ok(isRecord(sc) && Array.isArray(sc.sessions), 'Expected structuredContent.sessions array');
+  return sc.sessions as unknown as SessionItem[];
+}
+
+function getDiffPayload(res: unknown): FileDiffPayload {
+  const diff = getStructuredField(res, 'diff');
+  assert.ok(typeof diff.patch === 'string', 'diff.patch must be a string');
+  return diff as unknown as FileDiffPayload;
+}
+
+function getSavedPrefs(res: unknown): UiPrefs {
+  const prefs = getStructuredField(res, 'prefs');
+  assert.ok(typeof prefs.diffLayout === 'string', 'prefs.diffLayout must be a string');
+  return prefs as unknown as UiPrefs;
+}
+
+function firstText(res: unknown): string {
+  if (!isRecord(res) || !Array.isArray(res.content) || res.content.length === 0) return '';
+  const first = res.content[0];
+  return isRecord(first) && typeof first.text === 'string' ? first.text : '';
+}
+
+function isToolError(res: unknown): boolean {
+  return isRecord(res) && Boolean(res.isError);
+}
+
+function findWt(worktrees: readonly WorktreeStatus[], worktreePath: string): WorktreeStatus | undefined {
+  return worktrees.find((w) => w.worktreePath === worktreePath);
+}
+
+function requireWt(worktrees: readonly WorktreeStatus[], worktreePath: string): WorktreeStatus {
+  const wt = findWt(worktrees, worktreePath);
+  assert.ok(wt, `Expected worktree ${worktreePath} to be present`);
+  return wt;
+}
+
+async function run(): Promise<void> {
   const tmpRoot = realpathSync(mkdtempSync(join(tmpdir(), 'worktree-review-test-')));
   const dataDir = join(tmpRoot, 'plugin-data');
   const appDataDir = join(tmpRoot, 'app-data');
@@ -55,16 +129,21 @@ async function run() {
   const noiseBrainDir = join(tmpRoot, '.gemini', 'antigravity', 'brain', 'noise-repo');
   const convId = '11111111-2222-3333-4444-555555555555';
 
-  let client;
+  let client: Client | undefined;
   try {
     // 1. Verify built HTML bundle
     assert.ok(existsSync(HTML_PATH), `Built HTML missing at ${HTML_PATH}`);
     const htmlContent = readFileSync(HTML_PATH, 'utf8');
     const htmlBytes = Buffer.byteLength(htmlContent, 'utf8');
-    assert.ok(htmlBytes > 1000 && htmlBytes < 10 * 1024 * 1024, `Unexpected HTML size: ${htmlBytes}`);
+    assert.ok(
+      htmlBytes > 1000 && htmlBytes < 10 * 1024 * 1024,
+      `Unexpected HTML size: ${htmlBytes}`,
+    );
     assert.ok(!/<script[^>]+src=["']https?:/i.test(htmlContent), 'HTML must not contain external script src');
     assert.ok(!/<link[^>]+href=["']https?:/i.test(htmlContent), 'HTML must not contain external link href');
-    console.log(`[ok] web/dist/app.html verified (${(htmlBytes / 1024).toFixed(1)} KB, zero external CDN refs)`);
+    console.log(
+      `[ok] web/dist/app.html verified (${(htmlBytes / 1024).toFixed(1)} KB, zero external CDN refs)`,
+    );
 
     // 2. Setup real multi-repo + non-standard linked worktree fixture
     mkdirSync(repoA, { recursive: true });
@@ -90,7 +169,10 @@ async function run() {
     git(repoBMain, ['commit', '-m', 'init repo-b']);
     mkdirSync(dirname(repoBCustomWt), { recursive: true });
     git(repoBMain, ['worktree', 'add', '-b', 'wt-custom', repoBCustomWt]);
-    writeFileSync(join(repoBCustomWt, 'index.js'), 'console.log("b modified in custom wt");\nconsole.log("extra");\n');
+    writeFileSync(
+      join(repoBCustomWt, 'index.js'),
+      'console.log("b modified in custom wt");\nconsole.log("extra");\n',
+    );
     writeFileSync(join(repoBCustomWt, 'new-in-wt.ts'), 'export const x = 42;\n');
 
     mkdirSync(repoCMain, { recursive: true });
@@ -137,7 +219,7 @@ async function run() {
     git(noiseBrainDir, ['init', '-b', 'main']);
     writeFileSync(join(noiseBrainDir, 'noise.txt'), 'ignore me\n');
 
-    // 3. Test track-hook.mjs stdin/stdout contract & speed
+    // 3. Test dist/scripts/track-hook.js stdin/stdout contract & speed
     const hookPayload1 = {
       conversationId: convId,
       hookEventName: 'SessionStart',
@@ -171,7 +253,7 @@ async function run() {
     assert.equal(out2.trim(), '{}');
     const hookElapsed = Date.now() - t0;
     assert.ok(existsSync(join(dataDir, 'hooks', `${convId}.jsonl`)), 'Hook JSONL was not created');
-    console.log(`[ok] track-hook.mjs verified (2 invocations in ${hookElapsed}ms)`);
+    console.log(`[ok] track-hook.js verified (2 invocations in ${hookElapsed}ms)`);
 
     // 4. Create transcript.jsonl with Antigravity's double-JSON-encoded args pointing to repoBCustomWt
     const logsDir = join(appDataDir, 'brain', convId, '.system_generated', 'logs');
@@ -233,10 +315,7 @@ async function run() {
     ];
     writeFileSync(join(logsDir, 'transcript.jsonl'), transcriptLines.join('\n') + '\n', 'utf8');
 
-    // Seed project metadata, conversation_summaries.db, and annotations (*.pbtxt) to verify:
-    // 1) real session name + project grouping
-    // 2) most recently viewed session wins over another running session
-    // 3) /btw side-question IDs are excluded
+    // Seed project metadata, conversation_summaries.db, and annotations (*.pbtxt)
     const demoProjId = 'aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee';
     const convOtherRunning = '99999999-8888-7777-6666-555555555555';
     const sideQuestionId = '77777777-6666-5555-4444-333333333333';
@@ -265,17 +344,36 @@ async function run() {
       pathToFileURL(repoDNativeWt).href,
       pathToFileURL(repoUnrelated).href,
     ]);
-    insertRow.run(convId, 'Polish Onboarding Flow', convUris, demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 00:00:00+00:00');
-    insertRow.run(convOtherRunning, 'Background Running Session', '[]', demoProjId, 'CASCADE_RUN_STATUS_RUNNING', '2026-11-28 02:00:00+00:00');
-    insertRow.run(sideQuestionId, 'Side Question Tab', '[]', demoProjId, 'CASCADE_RUN_STATUS_IDLE', '2026-11-28 01:00:00+00:00');
+    insertRow.run(
+      convId,
+      'Polish Onboarding Flow',
+      convUris,
+      demoProjId,
+      'CASCADE_RUN_STATUS_IDLE',
+      '2026-11-28 00:00:00+00:00',
+    );
+    insertRow.run(
+      convOtherRunning,
+      'Background Running Session',
+      '[]',
+      demoProjId,
+      'CASCADE_RUN_STATUS_RUNNING',
+      '2026-11-28 02:00:00+00:00',
+    );
+    insertRow.run(
+      sideQuestionId,
+      'Side Question Tab',
+      '[]',
+      demoProjId,
+      'CASCADE_RUN_STATUS_IDLE',
+      '2026-11-28 01:00:00+00:00',
+    );
     db.close();
 
     const annDir = join(appDataDir, 'annotations');
     mkdirSync(annDir, { recursive: true });
     const convAnnPath = join(annDir, `${convId}.pbtxt`);
     const otherAnnPath = join(annDir, `${convOtherRunning}.pbtxt`);
-    // Both share the exact same last_user_view_time (as Antigravity writes when switching tabs);
-    // the newly focused tab's annotation file has the newer mtime.
     writeFileSync(
       convAnnPath,
       `title:"Polish Onboarding Flow"  last_user_view_time:{seconds:1795823000  nanos:500000000}  side_question_cascade_ids:"${sideQuestionId}"  plan_execute:true`,
@@ -288,7 +386,7 @@ async function run() {
     utimesSync(otherAnnPath, nowSec - 5, nowSec - 5);
     utimesSync(convAnnPath, nowSec, nowSec);
 
-    // 5. Connect real MCP Client over stdio to server/index.mjs
+    // 5. Connect real MCP Client over stdio to dist/server/index.js
     const transport = new StdioClientTransport({
       command: 'node',
       args: [SERVER_SCRIPT, `--data-dir=${dataDir}`, `--html=${HTML_PATH}`],
@@ -311,31 +409,40 @@ async function run() {
     const toolsRes = await client.listTools();
     const openTool = toolsRes.tools.find((t) => t.name === 'open_worktree_review');
     assert.ok(openTool, 'open_worktree_review missing from tools/list');
-    assert.equal(openTool._meta?.ui?.resourceUri, 'ui://worktree-review/app.html');
-    assert.equal(openTool._meta?.['com.google.antigravity/ui']?.entrypoints?.[0]?.type, 'aux_pane');
+    assert.equal(getNested(openTool._meta, 'ui', 'resourceUri'), 'ui://worktree-review/app.html');
+    const entrypoints = getNested(openTool._meta, 'com.google.antigravity/ui', 'entrypoints');
+    assert.ok(Array.isArray(entrypoints) && isRecord(entrypoints[0]));
+    assert.equal(entrypoints[0].type, 'aux_pane');
     const appOverviewTool = toolsRes.tools.find((t) => t.name === 'app_get_session_overview');
-    assert.deepEqual(appOverviewTool?._meta?.ui?.visibility, ['app']);
+    assert.deepEqual(getNested(appOverviewTool?._meta, 'ui', 'visibility'), ['app']);
     console.log(`[ok] MCP tools/list metadata verified (${toolsRes.tools.length} tools)`);
 
     const resRead = await client.readResource({ uri: 'ui://worktree-review/app.html' });
-    assert.equal(resRead.contents[0].mimeType, 'text/html;profile=mcp-app');
-    assert.ok(resRead.contents[0].text.includes('<!doctype html>') || resRead.contents[0].text.includes('<html'));
+    const firstResource = resRead.contents[0];
+    assert.ok(firstResource, 'Expected resource content');
+    assert.equal(firstResource.mimeType, 'text/html;profile=mcp-app');
+    assert.ok('text' in firstResource && typeof firstResource.text === 'string');
+    assert.ok(
+      firstResource.text.includes('<!doctype html>') || firstResource.text.includes('<html'),
+    );
     console.log('[ok] MCP resources/read ui://worktree-review/app.html verified');
 
-    // Manual launch with empty {} must select most recently viewed session (convId), not convOtherRunning
+    // Manual launch with empty {} must select most recently viewed session (convId)
     const emptyLaunch = await client.callTool({ name: 'open_worktree_review', arguments: {} });
-    assert.ok(!emptyLaunch.isError, 'open_worktree_review({}) must succeed');
+    assert.ok(!isToolError(emptyLaunch), 'open_worktree_review({}) must succeed');
+    const emptyOverview = getOverview(emptyLaunch);
     assert.equal(
-      emptyLaunch.structuredContent?.overview?.conversationId,
+      emptyOverview.conversationId,
       convId,
       'open_worktree_review({}) must auto-select the most recently viewed session',
     );
-    assert.ok(emptyLaunch.structuredContent?.overview?.worktrees?.length >= 2, 'Expected >=2 worktrees on auto-selected session');
+    assert.ok(emptyOverview.worktrees.length >= 2, 'Expected >=2 worktrees on auto-selected session');
 
     // Session list returns authoritative title + projectName and excludes /btw side-questions
     const sessionsRes = await client.callTool({ name: 'app_list_sessions', arguments: { limit: 20 } });
-    const testSession = sessionsRes.structuredContent?.sessions?.find((s) => s.id === convId);
-    const sideQuestionSession = sessionsRes.structuredContent?.sessions?.find((s) => s.id === sideQuestionId);
+    const sessionsList = getSessionsList(sessionsRes);
+    const testSession = sessionsList.find((s) => s.id === convId);
+    const sideQuestionSession = sessionsList.find((s) => s.id === sideQuestionId);
     assert.equal(testSession?.title, 'Polish Onboarding Flow');
     assert.equal(testSession?.projectName, 'DemoProject');
     assert.equal(sideQuestionSession, undefined, 'Side question IDs must be filtered from session list');
@@ -346,28 +453,36 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId, diffMode: 'uncommitted', forceRescan: true },
     });
-    const ov = ovRes.structuredContent.overview;
+    const ov = getOverview(ovRes);
     assert.equal(ov.totals.repos, 5, `Expected 5 worktrees, got ${ov.totals.repos}`);
-    const wtA = ov.worktrees.find((w) => w.worktreePath === repoA);
-    const wtB = ov.worktrees.find((w) => w.worktreePath === repoBCustomWt);
-    const wtC = ov.worktrees.find((w) => w.worktreePath === repoCAgyWt);
-    const wtD = ov.worktrees.find((w) => w.worktreePath === repoDNativeWt);
-    const wtCmd = ov.worktrees.find((w) => w.worktreePath === repoCmdWrite);
-    const mainC = ov.worktrees.find((w) => w.worktreePath === repoCMain);
-    const inspected = ov.worktrees.find((w) => w.worktreePath === repoInspected);
-    const unrelated = ov.worktrees.find((w) => w.worktreePath === repoUnrelated);
-    const noiseBrain = ov.worktrees.find((w) => w.worktreePath === noiseBrainDir);
-    assert.ok(
-      wtA && wtB && wtC && wtD && wtCmd,
-      'edited, git-worktree-add created, native-wt created, and mutating-cmd repos must be discovered',
+    const wtA = requireWt(ov.worktrees, repoA);
+    const wtB = requireWt(ov.worktrees, repoBCustomWt);
+    const wtC = requireWt(ov.worktrees, repoCAgyWt);
+    const wtD = requireWt(ov.worktrees, repoDNativeWt);
+    const wtCmd = requireWt(ov.worktrees, repoCmdWrite);
+    assert.equal(
+      findWt(ov.worktrees, repoCMain),
+      undefined,
+      'Unedited main checkout for repo-c must be suppressed when linked worktree is present',
+    );
+    assert.equal(
+      findWt(ov.worktrees, repoInspected),
+      undefined,
+      'Read-only inspected/mentioned repo must not leak into session worktrees',
+    );
+    assert.equal(
+      findWt(ov.worktrees, repoUnrelated),
+      undefined,
+      'Untouched sibling/non-WT repo in workspacePaths or workspace_uris must not leak',
+    );
+    assert.equal(
+      findWt(ov.worktrees, noiseBrainDir),
+      undefined,
+      'Repos under .gemini/antigravity/brain/ must remain ignored',
     );
     assert.ok(wtC.sources.includes('created'), 'git worktree add target must have created source');
     assert.ok(wtD.sources.includes('created'), 'Native workspace_uris linked worktree must have created source');
     assert.ok(wtCmd.sources.includes('command'), 'Mutating shell command repo must have command source');
-    assert.equal(inspected, undefined, 'Read-only inspected/mentioned repo must not leak into session worktrees');
-    assert.equal(mainC, undefined, 'Unedited main checkout for repo-c must be suppressed when linked worktree is present');
-    assert.equal(unrelated, undefined, 'Untouched sibling/non-WT repo in workspacePaths or workspace_uris must not leak');
-    assert.equal(noiseBrain, undefined, 'Repos under .gemini/antigravity/brain/ must remain ignored');
     assert.equal(wtA.isLinkedWorktree, false);
     assert.equal(wtB.isLinkedWorktree, true);
     assert.equal(wtC.isLinkedWorktree, true);
@@ -376,14 +491,16 @@ async function run() {
     assert.equal(wtA.baseBranch, 'main', 'baseBranch must be populated even in uncommitted diffMode');
     assert.ok(wtA.files.some((f) => f.path === '测试 文件.txt'), 'UTF-8 filename with space must parse cleanly');
     assert.ok(wtB.touchedFiles.includes('new-in-wt.ts'), 'Double-encoded transcript args must detect touchedFiles');
-    console.log(`[ok] Worktree discovery & git status verified (+${ov.totals.added} -${ov.totals.deleted} across ${ov.totals.repos} repos)`);
+    console.log(
+      `[ok] Worktree discovery & git status verified (+${ov.totals.added} -${ov.totals.deleted} across ${ov.totals.repos} repos)`,
+    );
 
     // Branch diff mode
     const branchOvRes = await client.callTool({
       name: 'app_get_session_overview',
       arguments: { conversationId: convId, diffMode: 'branch' },
     });
-    const branchWtA = branchOvRes.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoA);
+    const branchWtA = requireWt(getOverview(branchOvRes).worktrees, repoA);
     assert.ok(
       branchWtA.files.some((f) => f.path === 'committed-on-branch.ts'),
       'Branch diff mode must include committed-on-branch.ts vs main',
@@ -395,12 +512,17 @@ async function run() {
       name: 'app_get_file_diff',
       arguments: { worktreePath: repoBCustomWt, filePath: 'index.js', mode: 'uncommitted', staged: false },
     });
-    assert.ok(diffMod.structuredContent.diff.patch.includes('+console.log("extra");'));
+    assert.ok(getDiffPayload(diffMod).patch.includes('+console.log("extra");'));
     const diffUntracked = await client.callTool({
       name: 'app_get_file_diff',
-      arguments: { worktreePath: repoBCustomWt, filePath: 'new-in-wt.ts', mode: 'uncommitted', staged: false },
+      arguments: {
+        worktreePath: repoBCustomWt,
+        filePath: 'new-in-wt.ts',
+        mode: 'uncommitted',
+        staged: false,
+      },
     });
-    assert.ok(diffUntracked.structuredContent.diff.patch.includes('+export const x = 42;'));
+    assert.ok(getDiffPayload(diffUntracked).patch.includes('+export const x = 42;'));
     console.log('[ok] File diff retrieval (modified + untracked) verified');
 
     // Git actions: stage_all + commit
@@ -408,17 +530,21 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'stage_all' },
     });
-    assert.ok(!stageRes.isError);
+    assert.ok(!isToolError(stageRes));
     const commitRes = await client.callTool({
       name: 'app_git_action',
-      arguments: { worktreePath: repoBCustomWt, action: 'commit', message: 'test commit in custom worktree' },
+      arguments: {
+        worktreePath: repoBCustomWt,
+        action: 'commit',
+        message: 'test commit in custom worktree',
+      },
     });
-    assert.ok(!commitRes.isError);
+    assert.ok(!isToolError(commitRes));
     const postCommitOv = await client.callTool({
       name: 'app_get_session_overview',
       arguments: { conversationId: convId, diffMode: 'uncommitted' },
     });
-    const postWtB = postCommitOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    const postWtB = requireWt(getOverview(postCommitOv).worktrees, repoBCustomWt);
     assert.equal(postWtB.files.length, 0, 'Custom worktree should be clean after commit');
     assert.equal(postWtB.lastCommit?.subject, 'test commit in custom worktree');
     console.log('[ok] Git actions (stage_all + commit) verified');
@@ -428,10 +554,10 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'sync' },
     });
-    assert.ok(!noUpSync.isError, 'sync without upstream should succeed with fetch summary');
+    assert.ok(!isToolError(noUpSync), 'sync without upstream should succeed with fetch summary');
     assert.ok(
-      noUpSync.content[0].text.includes('no upstream'),
-      `Unexpected no-upstream sync message: ${noUpSync.content[0].text}`,
+      firstText(noUpSync).includes('no upstream'),
+      `Unexpected no-upstream sync message: ${firstText(noUpSync)}`,
     );
 
     // Setup bare remote and test push + sync (pull ff + push) + pull_rebase + merge_base
@@ -452,7 +578,7 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'merge_base' },
     });
-    assert.ok(!mergeBaseRes.isError, `merge_base failed: ${mergeBaseRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(mergeBaseRes), `merge_base failed: ${firstText(mergeBaseRes)}`);
     assert.ok(existsSync(join(repoBCustomWt, 'from-main.txt')), 'merge_base must bring main changes into branch');
 
     // Push custom worktree branch (sets upstream) & test sync pull/push + pull_rebase
@@ -460,7 +586,7 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'push' },
     });
-    assert.ok(!pushWtRes.isError, `push failed: ${pushWtRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(pushWtRes), `push failed: ${firstText(pushWtRes)}`);
 
     const repoBClone = join(tmpRoot, 'clone-b');
     git(tmpRoot, ['clone', '-b', 'wt-custom', repoBRemote, repoBClone]);
@@ -471,12 +597,11 @@ async function run() {
     git(repoBClone, ['commit', '-m', 'remote ff commit']);
     git(repoBClone, ['push', 'origin', 'wt-custom']);
 
-    // Local commit after fetching would diverge, so test sync while only behind first:
     const syncPullRes = await client.callTool({
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'sync' },
     });
-    assert.ok(!syncPullRes.isError, `sync pull failed: ${syncPullRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(syncPullRes), `sync pull failed: ${firstText(syncPullRes)}`);
     assert.ok(existsSync(join(repoBCustomWt, 'remote-ff.txt')), 'sync must ff-pull remote commit');
 
     // Test sync when ahead
@@ -487,7 +612,7 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'sync' },
     });
-    assert.ok(!syncPushRes.isError, `sync push failed: ${syncPushRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(syncPushRes), `sync push failed: ${firstText(syncPushRes)}`);
     git(repoBClone, ['pull', '--ff-only']);
     assert.ok(existsSync(join(repoBClone, 'local-ahead.txt')), 'sync must push local commit to remote');
 
@@ -505,7 +630,7 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'pull_rebase' },
     });
-    assert.ok(!rebaseRes.isError, `pull_rebase failed: ${rebaseRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(rebaseRes), `pull_rebase failed: ${firstText(rebaseRes)}`);
     assert.ok(existsSync(join(repoBCustomWt, 'remote-rebase.txt')), 'pull_rebase must bring remote commit');
     assert.ok(existsSync(join(repoBCustomWt, 'local-rebase.txt')), 'pull_rebase must keep local commit');
 
@@ -515,14 +640,14 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoCAgyWt, action: 'stash' },
     });
-    assert.ok(!stashRes.isError, `stash failed: ${stashRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(stashRes), `stash failed: ${firstText(stashRes)}`);
     assert.ok(!existsSync(join(repoCAgyWt, 'untracked-stash.txt')), 'stash must include untracked files');
 
     const popRes = await client.callTool({
       name: 'app_git_action',
       arguments: { worktreePath: repoCAgyWt, action: 'stash_pop' },
     });
-    assert.ok(!popRes.isError, `stash_pop failed: ${popRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(popRes), `stash_pop failed: ${firstText(popRes)}`);
     assert.ok(existsSync(join(repoCAgyWt, 'untracked-stash.txt')), 'stash_pop must restore untracked file');
     console.log('[ok] Git actions (sync, push, pull_rebase, merge_base, stash, stash_pop) verified');
 
@@ -540,15 +665,18 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId, diffMode: 'uncommitted' },
     });
-    const prePullWtB = prePullOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    const prePullWtB = requireWt(getOverview(prePullOv).worktrees, repoBCustomWt);
     assert.equal(prePullWtB.behindBase, 1, 'behindBase must reflect commits behind origin/main');
 
     const pullBaseRes = await client.callTool({
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'pull_base' },
     });
-    assert.ok(!pullBaseRes.isError, `pull_base failed: ${pullBaseRes.content?.[0]?.text}`);
-    assert.ok(existsSync(join(repoBCustomWt, 'from-main-pull.txt')), 'pull_base must merge origin/main into worktree');
+    assert.ok(!isToolError(pullBaseRes), `pull_base failed: ${firstText(pullBaseRes)}`);
+    assert.ok(
+      existsSync(join(repoBCustomWt, 'from-main-pull.txt')),
+      'pull_base must merge origin/main into worktree',
+    );
     git(repoBClone, ['pull', '--ff-only']);
     assert.ok(
       !existsSync(join(repoBClone, 'local-unpushed-only.txt')),
@@ -565,7 +693,7 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'pull_base' },
     });
-    assert.ok(!seedPullRes.isError);
+    assert.ok(!isToolError(seedPullRes));
 
     writeFileSync(join(repoBMain, 'shared-conflict.txt'), 'main side edit\n');
     git(repoBMain, ['add', 'shared-conflict.txt']);
@@ -580,17 +708,17 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'pull_base' },
     });
-    assert.equal(conflictPullRes.isError, true, 'pull_base with conflicts must report an error');
+    assert.equal(isToolError(conflictPullRes), true, 'pull_base with conflicts must report an error');
     assert.ok(
-      conflictPullRes.content[0].text.includes('Merge conflicts pulling origin/main'),
-      `Unexpected conflict message: ${conflictPullRes.content[0].text}`,
+      firstText(conflictPullRes).includes('Merge conflicts pulling origin/main'),
+      `Unexpected conflict message: ${firstText(conflictPullRes)}`,
     );
 
     const conflictOv = await client.callTool({
       name: 'app_get_session_overview',
       arguments: { conversationId: convId, diffMode: 'uncommitted' },
     });
-    const conflictWtB = conflictOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    const conflictWtB = requireWt(getOverview(conflictOv).worktrees, repoBCustomWt);
     assert.ok(
       conflictWtB.files.some((f) => f.path === 'shared-conflict.txt' && f.conflicted === true),
       'Session overview must surface conflicted file after failed pull_base',
@@ -600,14 +728,17 @@ async function run() {
       name: 'app_git_action',
       arguments: { worktreePath: repoBCustomWt, action: 'merge_abort' },
     });
-    assert.ok(!abortMergeRes.isError, `merge_abort failed: ${abortMergeRes.content?.[0]?.text}`);
+    assert.ok(!isToolError(abortMergeRes), `merge_abort failed: ${firstText(abortMergeRes)}`);
     const afterAbortOv = await client.callTool({
       name: 'app_get_session_overview',
       arguments: { conversationId: convId, diffMode: 'uncommitted' },
     });
-    const afterAbortWtB = afterAbortOv.structuredContent.overview.worktrees.find((w) => w.worktreePath === repoBCustomWt);
+    const afterAbortWtB = requireWt(getOverview(afterAbortOv).worktrees, repoBCustomWt);
     assert.equal(afterAbortWtB.files.length, 0, 'Worktree must be clean after merge_abort');
-    assert.equal(readFileSync(join(repoBCustomWt, 'shared-conflict.txt'), 'utf8'), 'worktree side edit\n');
+    assert.equal(
+      readFileSync(join(repoBCustomWt, 'shared-conflict.txt'), 'utf8'),
+      'worktree side edit\n',
+    );
     console.log('[ok] Git actions (pull_base one-way + conflict surfacing + merge_abort) verified');
 
     // Ignore / pin / prefs management
@@ -619,7 +750,7 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId },
     });
-    assert.equal(afterIgnore.structuredContent.overview.totals.repos, 4);
+    assert.equal(getOverview(afterIgnore).totals.repos, 4);
 
     await client.callTool({
       name: 'app_manage_worktree',
@@ -629,15 +760,16 @@ async function run() {
       name: 'app_get_session_overview',
       arguments: { conversationId: convId },
     });
-    assert.equal(afterPin.structuredContent.overview.totals.repos, 5);
+    assert.equal(getOverview(afterPin).totals.repos, 5);
 
     const prefsRes = await client.callTool({
       name: 'app_save_prefs',
       arguments: { diffLayout: 'split', viewMode: 'minimal', followLatest: false },
     });
-    assert.equal(prefsRes.structuredContent.prefs.diffLayout, 'split');
-    assert.equal(prefsRes.structuredContent.prefs.viewMode, 'minimal');
-    assert.equal(prefsRes.structuredContent.prefs.followLatest, false);
+    const savedPrefs = getSavedPrefs(prefsRes);
+    assert.equal(savedPrefs.diffLayout, 'split');
+    assert.equal(savedPrefs.viewMode, 'minimal');
+    assert.equal(savedPrefs.followLatest, false);
     console.log('[ok] Worktree pin/ignore & preference persistence verified');
 
     console.log('\nALL INTEGRATION TESTS PASSED');
@@ -649,7 +781,7 @@ async function run() {
   }
 }
 
-run().catch((err) => {
+run().catch((err: unknown) => {
   console.error('INTEGRATION TEST FAILED:', err);
   process.exit(1);
 });

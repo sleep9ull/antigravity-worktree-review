@@ -1,7 +1,34 @@
-#!/usr/bin/env node
 import { appendFileSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
+
+type HookToolKind = 'edited' | 'command' | 'other';
+
+interface CommandTargets {
+  created: string[];
+  command: string[];
+}
+
+interface ExtractedHookPaths {
+  kind: HookToolKind;
+  toolName: string;
+  paths: string[];
+  createdPaths: string[];
+}
+
+interface HookLogEntry {
+  schemaVersion: number;
+  ts: string;
+  event: string;
+  convId: string;
+  tool: string;
+  kind: HookToolKind;
+  paths: string[];
+  createdPaths?: string[];
+  cwd: string;
+  transcriptPath: string;
+  workspacePaths: string[];
+}
 
 const CONV_ID_RE = /^[a-zA-Z0-9_-]{4,128}$/;
 
@@ -17,14 +44,27 @@ const IGNORED_GEMINI_SUBDIRS = [
   '/.gemini/antigravity/code_tracker',
 ];
 
-function resolveDataDir() {
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function toStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const out: string[] = [];
+  for (const item of value) {
+    if (typeof item === 'string') out.push(item);
+  }
+  return out;
+}
+
+function resolveDataDir(): string {
   if (process.env.PLUGIN_DATA && process.env.PLUGIN_DATA.trim()) {
     return process.env.PLUGIN_DATA.trim();
   }
   return join(homedir(), '.gemini', 'antigravity', 'plugin_data', 'worktree-review');
 }
 
-function cleanPathToken(raw) {
+function cleanPathToken(raw: unknown): string {
   if (typeof raw !== 'string') return '';
   let s = raw.trim();
   if (!s) return '';
@@ -39,11 +79,11 @@ function cleanPathToken(raw) {
   return s;
 }
 
-function isIgnoredGeminiPath(p) {
+function isIgnoredGeminiPath(p: string): boolean {
   return IGNORED_GEMINI_SUBDIRS.some((sub) => p.includes(`${sub}/`) || p.endsWith(sub));
 }
 
-function addCandidate(set, raw) {
+function addCandidate(set: Set<string>, raw: unknown): void {
   const cleaned = cleanPathToken(raw);
   if (!cleaned) return;
   if (
@@ -63,8 +103,8 @@ function addCandidate(set, raw) {
   set.add(cleaned);
 }
 
-function resolveMaybeRelative(rawToken, baseDir) {
-  let tok = String(rawToken || '').trim().replace(/^['"`]+|['"`]+$/g, '');
+function resolveMaybeRelative(rawToken: string, baseDir: string): string {
+  const tok = String(rawToken || '').trim().replace(/^['"`]+|['"`]+$/g, '');
   if (!tok) return '';
   if (tok.startsWith('~/')) {
     return join(homedir(), tok.slice(2));
@@ -119,8 +159,8 @@ const PKG_MUTATING_SUBCMDS = new Set([
   'unlink',
 ]);
 
-function splitShellSegments(cmd) {
-  const segments = [];
+function splitShellSegments(cmd: string): string[] {
+  const segments: string[] = [];
   let cur = '';
   let inSingle = false;
   let inDouble = false;
@@ -172,8 +212,8 @@ function splitShellSegments(cmd) {
   return segments;
 }
 
-function tokenizeShellSegment(seg) {
-  const tokens = [];
+function tokenizeShellSegment(seg: string): string[] {
+  const tokens: string[] = [];
   let cur = '';
   let inSingle = false;
   let inDouble = false;
@@ -218,7 +258,7 @@ function tokenizeShellSegment(seg) {
   return tokens;
 }
 
-function stripSegmentWrappers(tokens) {
+function stripSegmentWrappers(tokens: readonly string[]): string[] {
   let idx = 0;
   while (idx < tokens.length) {
     const tok = tokens[idx];
@@ -245,9 +285,9 @@ function stripSegmentWrappers(tokens) {
   return sliced.filter(Boolean);
 }
 
-function extractActionableCommandTargets(cmd, baseCwd = '') {
-  const created = new Set();
-  const command = new Set();
+function extractActionableCommandTargets(cmd: string, baseCwd = ''): CommandTargets {
+  const created = new Set<string>();
+  const command = new Set<string>();
   if (typeof cmd !== 'string' || !cmd.trim()) {
     return { created: [], command: [] };
   }
@@ -285,7 +325,10 @@ function extractActionableCommandTargets(cmd, baseCwd = '') {
           i++;
           continue;
         }
-        if ((tok === '-c' || tok === '--git-dir' || tok === '--work-tree') && i + 1 < tokens.length) {
+        if (
+          (tok === '-c' || tok === '--git-dir' || tok === '--work-tree') &&
+          i + 1 < tokens.length
+        ) {
           if (tok === '--work-tree') {
             const resolved = resolveMaybeRelative(tokens[i + 1], effectiveBase);
             if (resolved) repoBase = resolved;
@@ -360,7 +403,7 @@ function extractActionableCommandTargets(cmd, baseCwd = '') {
 
     if (PKG_MANAGERS.has(head)) {
       let pkgTarget = effectiveBase;
-      const pos = [];
+      const pos: string[] = [];
       for (let i = 1; i < tokens.length; i++) {
         const tok = tokens[i];
         if ((tok === '--prefix' || tok === '-C' || tok === '--cwd') && i + 1 < tokens.length) {
@@ -445,7 +488,7 @@ function extractActionableCommandTargets(cmd, baseCwd = '') {
   };
 }
 
-function classifyTool(toolName) {
+function classifyTool(toolName: string): HookToolKind {
   const n = String(toolName || '').toLowerCase();
   if (
     n === 'edit_file' ||
@@ -464,14 +507,14 @@ function classifyTool(toolName) {
   return 'other';
 }
 
-function extractPathsFromHook(payload) {
-  const toolCall = payload?.toolCall;
-  const toolName = toolCall?.name || '';
+function extractPathsFromHook(payload: Record<string, unknown>): ExtractedHookPaths {
+  const toolCall = isRecord(payload.toolCall) ? payload.toolCall : null;
+  const toolName = toolCall && typeof toolCall.name === 'string' ? toolCall.name : '';
   const kind = classifyTool(toolName);
-  const args = toolCall?.args && typeof toolCall.args === 'object' ? toolCall.args : {};
+  const args = toolCall && isRecord(toolCall.args) ? toolCall.args : {};
 
   if (kind === 'edited') {
-    const paths = new Set();
+    const paths = new Set<string>();
     const editKeys = ['Path', 'path', 'TargetFile', 'targetFile', 'AbsolutePath', 'absolutePath'];
     for (const k of editKeys) {
       if (typeof args[k] === 'string') {
@@ -493,7 +536,7 @@ function extractPathsFromHook(payload) {
         ? args.Cwd
         : typeof args.cwd === 'string' && args.cwd
           ? args.cwd
-          : typeof payload?.cwd === 'string'
+          : typeof payload.cwd === 'string'
             ? payload.cwd
             : '';
     if (typeof cmd === 'string' && cmd) {
@@ -515,7 +558,7 @@ function extractPathsFromHook(payload) {
   };
 }
 
-function main() {
+function main(): void {
   let raw = '';
   try {
     raw = readFileSync(0, 'utf8');
@@ -524,13 +567,14 @@ function main() {
     return;
   }
 
-  let payload = null;
+  let parsedPayload: unknown = null;
   try {
-    payload = raw.trim() ? JSON.parse(raw) : {};
+    parsedPayload = raw.trim() ? JSON.parse(raw) : {};
   } catch {
     process.stdout.write('{}');
     return;
   }
+  const payload = isRecord(parsedPayload) ? parsedPayload : {};
 
   try {
     const dataDir = resolveDataDir();
@@ -555,21 +599,21 @@ function main() {
       renameSync(envTmp, envTarget);
     }
 
-    const convId = typeof payload?.conversationId === 'string' ? payload.conversationId.trim() : '';
+    const convId = typeof payload.conversationId === 'string' ? payload.conversationId.trim() : '';
     if (CONV_ID_RE.test(convId)) {
       const { kind, toolName, paths, createdPaths } = extractPathsFromHook(payload);
-      const entry = {
+      const entry: HookLogEntry = {
         schemaVersion: 2,
         ts: new Date().toISOString(),
-        event: String(payload?.hookEventName || ''),
+        event: typeof payload.hookEventName === 'string' ? payload.hookEventName : '',
         convId,
         tool: toolName,
         kind,
         paths,
         ...(createdPaths.length > 0 ? { createdPaths } : {}),
-        cwd: typeof payload?.cwd === 'string' ? payload.cwd : '',
-        transcriptPath: typeof payload?.transcriptPath === 'string' ? payload.transcriptPath : '',
-        workspacePaths: Array.isArray(payload?.workspacePaths) ? payload.workspacePaths : [],
+        cwd: typeof payload.cwd === 'string' ? payload.cwd : '',
+        transcriptPath: typeof payload.transcriptPath === 'string' ? payload.transcriptPath : '',
+        workspacePaths: toStringArray(payload.workspacePaths),
       };
       appendFileSync(join(hooksDir, `${convId}.jsonl`), JSON.stringify(entry) + '\n', 'utf8');
     }

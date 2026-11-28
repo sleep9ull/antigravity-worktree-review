@@ -53,7 +53,7 @@ log "Installing dependencies and building MCP App UI..."
 cd "${PLUGIN_DIR}"
 npm install
 npm --prefix web install
-npm --prefix web run build
+npm run build
 
 if [ -n "${ANTIGRAVITY_LS_ADDRESS:-}" ] && [ -n "${ANTIGRAVITY_CSRF_TOKEN:-}" ]; then
   curl -sf -H "Content-Type: application/json" \

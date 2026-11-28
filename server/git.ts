@@ -2,6 +2,23 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, realpathSync, statSync, unlinkSync } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
+import {
+  type BaseBranchInfo,
+  type DiffMode,
+  type FileDiffParams,
+  type FileDiffPayload,
+  type FileEntry,
+  type FileStatusChar,
+  getErrorMessage,
+  type GitActionParams,
+  type GitActionResult,
+  type GitCommandResult,
+  isRecord,
+  type LastCommitInfo,
+  type WorktreeInfo,
+  type WorktreeStatus,
+  type WorktreeStatusMeta,
+} from './types.js';
 
 const execFileAsync = promisify(execFile);
 const MAX_BUFFER = 10 * 1024 * 1024;
@@ -9,28 +26,76 @@ const GIT_TIMEOUT_MS = 15000;
 const MAX_DIFF_BYTES = 200 * 1024;
 const MAX_UNTRACKED_COUNT_BYTES = 512 * 1024;
 
-export async function runGit(args, cwd) {
+interface SafeRepoFile {
+  rootReal: string;
+  candidate: string;
+  relPath: string;
+}
+
+interface PorcelainBranchInfo {
+  head: string;
+  oid: string;
+  upstream: string;
+  ahead: number;
+  behind: number;
+}
+
+interface PorcelainEntry {
+  kind: '1' | '2' | 'u' | '?';
+  xy: string;
+  path: string;
+  origPath: string | null;
+}
+
+interface NumstatEntry {
+  added: number;
+  deleted: number;
+  isBinary: boolean;
+}
+
+interface NameStatusEntry {
+  status: string;
+  path: string;
+  origPath: string | null;
+}
+
+interface UntrackedCount {
+  added: number;
+  isBinary: boolean;
+}
+
+interface UntrackedPatchResult {
+  patch: string;
+  isBinary: boolean;
+  truncated: boolean;
+  lineCount: number;
+}
+
+export async function runGit(args: readonly string[], cwd: string): Promise<GitCommandResult> {
   try {
-    const { stdout, stderr } = await execFileAsync('git', args, {
+    const { stdout, stderr } = await execFileAsync('git', [...args], {
       cwd,
       maxBuffer: MAX_BUFFER,
       timeout: GIT_TIMEOUT_MS,
       encoding: 'utf8',
     });
     return { ok: true, stdout, stderr };
-  } catch (err) {
-    return {
-      ok: false,
-      stdout: typeof err?.stdout === 'string' ? err.stdout : '',
-      stderr: typeof err?.stderr === 'string' ? err.stderr : err?.message || String(err),
-      code: err?.code,
-    };
+  } catch (err: unknown) {
+    const stdout = isRecord(err) && typeof err.stdout === 'string' ? err.stdout : '';
+    const stderr =
+      isRecord(err) && typeof err.stderr === 'string' ? err.stderr : getErrorMessage(err);
+    const rawCode = isRecord(err) ? err.code : undefined;
+    const code =
+      typeof rawCode === 'string' || typeof rawCode === 'number' || rawCode === null
+        ? rawCode
+        : undefined;
+    return { ok: false, stdout, stderr, code };
   }
 }
 
-export async function resolveWorktreeInfo(dirPath) {
+export async function resolveWorktreeInfo(dirPath: string): Promise<WorktreeInfo | null> {
   if (!dirPath || !existsSync(dirPath)) return null;
-  let realTarget;
+  let realTarget: string;
   try {
     const st = statSync(dirPath);
     realTarget = st.isDirectory() ? realpathSync(dirPath) : realpathSync(dirname(dirPath));
@@ -69,7 +134,7 @@ export async function resolveWorktreeInfo(dirPath) {
   }
 }
 
-function assertSafeRepoFile(worktreePath, filePath) {
+function assertSafeRepoFile(worktreePath: string, filePath: string | undefined): SafeRepoFile {
   if (!filePath || typeof filePath !== 'string' || filePath.includes('\0')) {
     throw new Error('Invalid file path');
   }
@@ -85,12 +150,12 @@ function assertSafeRepoFile(worktreePath, filePath) {
   return { rootReal, candidate, relPath: rel.split(sep).join('/') };
 }
 
-async function hasHeadCommit(worktreePath) {
+async function hasHeadCommit(worktreePath: string): Promise<boolean> {
   const res = await runGit(['rev-parse', '--verify', '--quiet', 'HEAD'], worktreePath);
   return res.ok;
 }
 
-async function detectBaseBranchName(worktreePath) {
+async function detectBaseBranchName(worktreePath: string): Promise<string | null> {
   const originHead = await runGit(['symbolic-ref', '--quiet', 'refs/remotes/origin/HEAD'], worktreePath);
   if (originHead.ok && originHead.stdout.trim()) {
     return originHead.stdout.trim().replace(/^refs\/remotes\//, '');
@@ -105,7 +170,7 @@ async function detectBaseBranchName(worktreePath) {
   return null;
 }
 
-export async function resolveBaseBranch(worktreePath) {
+export async function resolveBaseBranch(worktreePath: string): Promise<BaseBranchInfo> {
   const hasHead = await hasHeadCommit(worktreePath);
   if (!hasHead) return { baseBranch: null, mergeBase: null };
 
@@ -119,16 +184,19 @@ export async function resolveBaseBranch(worktreePath) {
   return { baseBranch, mergeBase: mb.stdout.trim() };
 }
 
-function parsePorcelainV2Z(raw) {
+function parsePorcelainV2Z(raw: string): {
+  branchInfo: PorcelainBranchInfo;
+  entries: PorcelainEntry[];
+} {
   const tokens = raw.split('\0');
-  const branchInfo = {
+  const branchInfo: PorcelainBranchInfo = {
     head: '',
     oid: '',
     upstream: '',
     ahead: 0,
     behind: 0,
   };
-  const entries = [];
+  const entries: PorcelainEntry[] = [];
 
   for (let i = 0; i < tokens.length; i++) {
     const tok = tokens[i];
@@ -177,8 +245,8 @@ function parsePorcelainV2Z(raw) {
   return { branchInfo, entries };
 }
 
-function parseNumstatZ(raw) {
-  const map = new Map();
+function parseNumstatZ(raw: string): Map<string, NumstatEntry> {
+  const map = new Map<string, NumstatEntry>();
   if (!raw) return map;
   const tokens = raw.split('\0');
   for (let i = 0; i < tokens.length; i++) {
@@ -209,8 +277,8 @@ function parseNumstatZ(raw) {
   return map;
 }
 
-function parseNameStatusZ(raw) {
-  const entries = [];
+function parseNameStatusZ(raw: string): NameStatusEntry[] {
+  const entries: NameStatusEntry[] = [];
   if (!raw) return entries;
   const tokens = raw.split('\0');
   for (let i = 0; i < tokens.length; i++) {
@@ -233,7 +301,7 @@ function parseNameStatusZ(raw) {
   return entries;
 }
 
-function countUntrackedLines(worktreePath, relPath) {
+function countUntrackedLines(worktreePath: string, relPath: string): UntrackedCount {
   try {
     const fullPath = join(worktreePath, relPath);
     const st = statSync(fullPath);
@@ -252,14 +320,18 @@ function countUntrackedLines(worktreePath, relPath) {
   }
 }
 
-function mapStatusChar(ch) {
+function mapStatusChar(ch: string): FileStatusChar {
   if (ch === 'M' || ch === 'A' || ch === 'D' || ch === 'R' || ch === 'C' || ch === 'U') {
     return ch;
   }
   return 'M';
 }
 
-export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', meta = {}) {
+export async function getWorktreeStatus(
+  worktreePath: string,
+  diffMode: DiffMode = 'uncommitted',
+  meta: WorktreeStatusMeta = {},
+): Promise<WorktreeStatus> {
   const info = await resolveWorktreeInfo(worktreePath);
   if (!info) {
     return {
@@ -301,10 +373,14 @@ export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', 
     ? parsePorcelainV2Z(statusRes.stdout)
     : { branchInfo: { head: '', oid: '', upstream: '', ahead: 0, behind: 0 }, entries: [] };
 
-  const unstagedStat = unstagedStatRes.ok ? parseNumstatZ(unstagedStatRes.stdout) : new Map();
-  const stagedStat = stagedStatRes.ok ? parseNumstatZ(stagedStatRes.stdout) : new Map();
+  const unstagedStat = unstagedStatRes.ok
+    ? parseNumstatZ(unstagedStatRes.stdout)
+    : new Map<string, NumstatEntry>();
+  const stagedStat = stagedStatRes.ok
+    ? parseNumstatZ(stagedStatRes.stdout)
+    : new Map<string, NumstatEntry>();
 
-  let lastCommit = null;
+  let lastCommit: LastCommitInfo | null = null;
   if (logRes.ok && logRes.stdout.trim()) {
     const [hash, subject, relativeTime] = logRes.stdout.trim().split('\x1f');
     if (hash) {
@@ -313,13 +389,13 @@ export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', 
   }
 
   const touchedSet = new Set(meta.touchedFiles || []);
-  let baseBranch = branchInfo.oid ? detectedBase : null;
-  let mergeBase = null;
+  const baseBranch = branchInfo.oid ? detectedBase : null;
+  let mergeBase: string | null = null;
   let behindBase = 0;
   let branchFallback = false;
-  let files = [];
+  const files: FileEntry[] = [];
 
-  const baseTasks = [];
+  const baseTasks: Promise<void>[] = [];
   if (diffMode === 'branch' && branchInfo.oid && baseBranch) {
     baseTasks.push(
       runGit(['merge-base', 'HEAD', baseBranch], info.worktreePath).then((r) => {
@@ -342,16 +418,15 @@ export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', 
   }
 
   if (diffMode === 'branch') {
-
     if (mergeBase) {
       const [nsRes, numRes] = await Promise.all([
         runGit(['diff', '--name-status', '-z', mergeBase], info.worktreePath),
         runGit(['diff', '--numstat', '-z', mergeBase], info.worktreePath),
       ]);
       const branchEntries = nsRes.ok ? parseNameStatusZ(nsRes.stdout) : [];
-      const branchStats = numRes.ok ? parseNumstatZ(numRes.stdout) : new Map();
+      const branchStats = numRes.ok ? parseNumstatZ(numRes.stdout) : new Map<string, NumstatEntry>();
 
-      const seen = new Set();
+      const seen = new Set<string>();
       for (const be of branchEntries) {
         seen.add(be.path);
         const st = branchStats.get(be.path) || { added: 0, deleted: 0, isBinary: false };
@@ -419,13 +494,13 @@ export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', 
       const isStaged = !isConflicted && x !== '.' && x !== ' ';
       const isUnstaged = !isConflicted && y !== '.' && y !== ' ';
 
-      const stStat = isStaged ? stagedStat.get(e.path) : null;
-      const unStat = isUnstaged ? unstagedStat.get(e.path) : null;
+      const stStat = isStaged ? stagedStat.get(e.path) : undefined;
+      const unStat = isUnstaged ? unstagedStat.get(e.path) : undefined;
       const added = (stStat?.added || 0) + (unStat?.added || 0);
       const deleted = (stStat?.deleted || 0) + (unStat?.deleted || 0);
       const isBinary = Boolean(stStat?.isBinary || unStat?.isBinary);
 
-      let status = 'M';
+      let status: FileStatusChar = 'M';
       if (isConflicted) status = 'C';
       else if (isStaged && x !== '.') status = mapStatusChar(x);
       else if (isUnstaged && y !== '.') status = mapStatusChar(y);
@@ -496,7 +571,7 @@ export async function getWorktreeStatus(worktreePath, diffMode = 'uncommitted', 
   };
 }
 
-function buildUntrackedPatch(fullPath, relPath) {
+function buildUntrackedPatch(fullPath: string, relPath: string): UntrackedPatchResult {
   const st = statSync(fullPath);
   if (!st.isFile()) {
     return { patch: '', isBinary: false, truncated: false, lineCount: 0 };
@@ -533,7 +608,12 @@ function buildUntrackedPatch(fullPath, relPath) {
   };
 }
 
-export async function getFileDiff({ worktreePath, filePath, mode = 'uncommitted', staged = false }) {
+export async function getFileDiff({
+  worktreePath,
+  filePath,
+  mode = 'uncommitted',
+  staged = false,
+}: FileDiffParams): Promise<FileDiffPayload> {
   const { rootReal, candidate, relPath } = assertSafeRepoFile(worktreePath, filePath);
 
   // Check if file is untracked
@@ -548,7 +628,7 @@ export async function getFileDiff({ worktreePath, filePath, mode = 'uncommitted'
     };
   }
 
-  let args;
+  let args: string[];
   if (mode === 'branch') {
     const { mergeBase } = await resolveBaseBranch(rootReal);
     if (mergeBase) {
@@ -596,7 +676,7 @@ export async function runGitAction({
   message,
   includeUnstaged = false,
   amend = false,
-}) {
+}: GitActionParams): Promise<GitActionResult> {
   const info = await resolveWorktreeInfo(worktreePath);
   if (!info) {
     throw new Error(`Not a valid git worktree: ${worktreePath}`);
@@ -652,7 +732,7 @@ export async function runGitAction({
         if (!addRes.ok) throw new Error(addRes.stderr || 'git add -A failed');
       }
       const msg = typeof message === 'string' ? message.trim() : '';
-      let args;
+      let args: string[];
       if (amend) {
         args = msg ? ['commit', '--amend', '-m', msg] : ['commit', '--amend', '--no-edit'];
       } else {
@@ -843,7 +923,9 @@ export async function runGitAction({
       if (!res.ok) throw new Error(res.stderr || res.stdout || 'git merge --abort failed');
       return { ok: true, message: 'Aborted in-progress merge' };
     }
-    default:
-      throw new Error(`Unknown git action: ${action}`);
+    default: {
+      const exhaustive: never = action;
+      throw new Error(`Unknown git action: ${String(exhaustive)}`);
+    }
   }
 }

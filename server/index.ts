@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,9 +11,9 @@ import {
   discoverWorktreesForSession,
   isMoreRecentlyViewed,
   listSessions,
-} from './discovery.mjs';
-import { getFileDiff, getWorktreeStatus, resolveWorktreeInfo, runGitAction } from './git.mjs';
-import { getPrStatusForWorktrees } from './github.mjs';
+} from './discovery.js';
+import { getFileDiff, getWorktreeStatus, resolveWorktreeInfo, runGitAction } from './git.js';
+import { getPrStatusForWorktrees } from './github.js';
 import {
   addPinnedWorktree,
   CONV_ID_RE,
@@ -21,16 +22,29 @@ import {
   loadState,
   manageWorktreeVisibility,
   updateUiPrefs,
-} from './storage.mjs';
+} from './storage.js';
+import {
+  type DiffMode,
+  isRecord,
+  type SessionItem,
+  type SessionOverview,
+  type WorktreeInfo,
+} from './types.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const APP_URI = 'ui://worktree-review/app.html';
 const APP_MIME = 'text/html;profile=mcp-app';
 const GIT_CONCURRENCY = 6;
 
-function parseCliArgs(argv) {
+interface CliArgs {
+  dataDir: string;
+  htmlPath: string;
+}
+
+function parseCliArgs(argv: readonly string[]): CliArgs {
   let dataDir = process.env.PLUGIN_DATA || defaultDataDir();
-  let htmlPath = process.env.WORKTREE_REVIEW_HTML || join(__dirname, '..', 'web', 'dist', 'app.html');
+  let htmlPath =
+    process.env.WORKTREE_REVIEW_HTML || join(__dirname, '..', '..', 'web', 'dist', 'app.html');
 
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
@@ -50,11 +64,15 @@ function parseCliArgs(argv) {
   return { dataDir, htmlPath };
 }
 
-async function mapConcurrent(items, limit, fn) {
-  const results = new Array(items.length);
+async function mapConcurrent<T, R>(
+  items: readonly T[],
+  limit: number,
+  fn: (item: T, idx: number) => Promise<R>,
+): Promise<R[]> {
+  const results = new Array<R>(items.length);
   let nextIdx = 0;
 
-  async function worker() {
+  async function worker(): Promise<void> {
     while (nextIdx < items.length) {
       const idx = nextIdx++;
       results[idx] = await fn(items[idx], idx);
@@ -66,9 +84,15 @@ async function mapConcurrent(items, limit, fn) {
   return results;
 }
 
-async function buildSessionOverview(dataDir, conversationId, diffMode, forceRescan = false) {
+async function buildSessionOverview(
+  dataDir: string,
+  conversationId: string,
+  diffMode?: DiffMode,
+  forceRescan = false,
+): Promise<SessionOverview> {
   const state = loadState(dataDir);
-  const mode = diffMode === 'branch' || diffMode === 'uncommitted' ? diffMode : state.uiPrefs.diffMode;
+  const mode: DiffMode =
+    diffMode === 'branch' || diffMode === 'uncommitted' ? diffMode : state.uiPrefs.diffMode;
 
   const discovered = conversationId
     ? await discoverWorktreesForSession(dataDir, conversationId, forceRescan)
@@ -108,9 +132,9 @@ async function buildSessionOverview(dataDir, conversationId, diffMode, forceResc
   };
 }
 
-function resolveDefaultSessionId(sessions) {
+function resolveDefaultSessionId(sessions: readonly SessionItem[]): string {
   if (!Array.isArray(sessions) || sessions.length === 0) return '';
-  let bestViewed = null;
+  let bestViewed: SessionItem | null = null;
   for (const s of sessions) {
     if (isMoreRecentlyViewed(s, bestViewed)) {
       bestViewed = s;
@@ -124,13 +148,16 @@ function resolveDefaultSessionId(sessions) {
   return sessions[0].id;
 }
 
-function extractMetaConversationId(extra) {
-  const candidates = [
-    extra?._meta?.conversationId,
-    extra?._meta?.conversation_id,
-    extra?._meta?.cascadeId,
-    extra?._meta?.['com.google.antigravity/conversationId'],
-    extra?.requestInfo?.conversationId,
+function extractMetaConversationId(extra: unknown): string {
+  if (!isRecord(extra)) return '';
+  const meta = isRecord(extra._meta) ? extra._meta : null;
+  const requestInfo = isRecord(extra.requestInfo) ? extra.requestInfo : null;
+  const candidates: unknown[] = [
+    meta?.conversationId,
+    meta?.conversation_id,
+    meta?.cascadeId,
+    meta?.['com.google.antigravity/conversationId'],
+    requestInfo?.conversationId,
   ];
   for (const c of candidates) {
     if (typeof c === 'string' && CONV_ID_RE.test(c.trim())) {
@@ -140,7 +167,7 @@ function extractMetaConversationId(extra) {
   return '';
 }
 
-function formatOverviewText(overview) {
+function formatOverviewText(overview: SessionOverview): string {
   if (!overview.conversationId) {
     return 'No Antigravity session detected yet. Open Worktree Review in the side panel to select a session or add custom worktree paths.';
   }
@@ -160,17 +187,17 @@ function formatOverviewText(overview) {
   return lines.join('\n');
 }
 
-function loadAppHtml(htmlPath) {
-  if (!existsSync(htmlPath)) {
-    return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Worktree Review UI bundle missing</h3><p>Expected HTML at: <code>${htmlPath}</code></p><p>Run <code>npm --prefix web run build</code> inside the plugin directory.</p></body></html>`;
+function loadAppHtml(path: string): string {
+  if (!existsSync(path)) {
+    return `<!doctype html><html><body style="font-family:system-ui;padding:16px"><h3>Worktree Review UI bundle missing</h3><p>Expected HTML at: <code>${path}</code></p><p>Run <code>npm run build:web</code> inside the plugin directory.</p></body></html>`;
   }
-  return readFileSync(htmlPath, 'utf8');
+  return readFileSync(path, 'utf8');
 }
 
-function okResult(text, structuredContent) {
+function okResult(text: string, structuredContent?: Record<string, unknown>): CallToolResult {
   return {
     content: [{ type: 'text', text }],
-    structuredContent,
+    ...(structuredContent !== undefined ? { structuredContent } : {}),
   };
 }
 
@@ -242,16 +269,16 @@ server.registerTool(
       },
     },
   },
-  async (args = {}, extra = {}) => {
+  async (args, extra) => {
     const sessions = await listSessions(dataDir, 60);
     const requestedId =
-      typeof args?.conversation_id === 'string' && CONV_ID_RE.test(args.conversation_id.trim())
+      typeof args.conversation_id === 'string' && CONV_ID_RE.test(args.conversation_id.trim())
         ? args.conversation_id.trim()
         : '';
     const targetConvId =
       requestedId || extractMetaConversationId(extra) || resolveDefaultSessionId(sessions);
 
-    if (targetConvId && Array.isArray(args?.worktrees)) {
+    if (targetConvId && Array.isArray(args.worktrees)) {
       for (const rawPath of args.worktrees) {
         const cleaned = cleanCandidatePath(rawPath);
         if (!cleaned) continue;
@@ -262,7 +289,7 @@ server.registerTool(
       }
     }
 
-    const overview = await buildSessionOverview(dataDir, targetConvId, args?.diff_mode, true);
+    const overview = await buildSessionOverview(dataDir, targetConvId, args.diff_mode, true);
 
     // Keep trajectory Step payload safely below Antigravity's 1 MiB CallToolResult cap
     const compactWorktrees = overview.worktrees.map((wt) => ({
@@ -270,7 +297,7 @@ server.registerTool(
       files: wt.files.slice(0, 250),
       filesTruncated: wt.files.length > 250,
     }));
-    const compactOverview = { ...overview, worktrees: compactWorktrees };
+    const compactOverview: SessionOverview = { ...overview, worktrees: compactWorktrees };
 
     return okResult(formatOverviewText(overview), {
       sessions,
@@ -313,8 +340,8 @@ server.registerTool(
       throw new Error('Could not determine a target conversation_id to register worktrees.');
     }
 
-    const registered = [];
-    const rejected = [];
+    const registered: WorktreeInfo[] = [];
+    const rejected: string[] = [];
 
     for (const rawPath of paths) {
       const cleaned = cleanCandidatePath(rawPath);
@@ -327,12 +354,15 @@ server.registerTool(
       registered.push(info);
     }
 
-    const lines = [];
+    const lines: string[] = [];
     if (registered.length > 0) {
       lines.push(
         `Registered ${registered.length} worktree(s) for session ${targetConvId}:\n` +
           registered
-            .map((r) => `- ${r.repoName}${r.isLinkedWorktree ? ' [linked worktree]' : ''}: ${r.worktreePath}`)
+            .map(
+              (r) =>
+                `- ${r.repoName}${r.isLinkedWorktree ? ' [linked worktree]' : ''}: ${r.worktreePath}`,
+            )
             .join('\n'),
       );
     }
@@ -348,7 +378,7 @@ server.registerTool(
   },
 );
 
-const APP_ONLY = { ui: { visibility: ['app'] } };
+const APP_ONLY: Record<string, unknown> = { ui: { visibility: ['app'] } };
 
 // 3. App-only: list sessions
 server.registerTool(
@@ -361,7 +391,7 @@ server.registerTool(
     },
     _meta: APP_ONLY,
   },
-  async ({ limit } = {}) => {
+  async ({ limit }) => {
     const sessions = await listSessions(dataDir, limit ?? 60);
     const state = loadState(dataDir);
     return okResult(`Loaded ${sessions.length} session(s).`, {
@@ -385,7 +415,12 @@ server.registerTool(
     _meta: APP_ONLY,
   },
   async ({ conversationId, diffMode, forceRescan }) => {
-    const overview = await buildSessionOverview(dataDir, conversationId, diffMode, Boolean(forceRescan));
+    const overview = await buildSessionOverview(
+      dataDir,
+      conversationId,
+      diffMode,
+      Boolean(forceRescan),
+    );
     return okResult(formatOverviewText(overview), { overview });
   },
 );

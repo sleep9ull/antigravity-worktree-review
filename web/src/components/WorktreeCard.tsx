@@ -24,15 +24,6 @@ interface WorktreeCardProps {
   }) => Promise<boolean>;
 }
 
-const SOURCE_LABELS: Record<string, string> = {
-  pinned: 'Pinned',
-  created: 'Created',
-  edited: 'Edited',
-  command: 'Cmd',
-  read: 'Read',
-  mentioned: 'Mentioned',
-};
-
 function renderPrBadge(
   prResult: PrLookupResult | undefined,
   onOpenLink: (url: string) => void,
@@ -433,13 +424,18 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
               <span className="wt-repo-name">{worktree.repoName}</span>
             </button>
 
-            {worktree.isLinkedWorktree && (
-              <span className="badge badge-wt" title="Git linked worktree">
-                WT
-              </span>
-            )}
+            {worktree.exists &&
+              (worktree.isLinkedWorktree ? (
+                <span className="badge badge-wt" title="Git linked worktree">
+                  worktree
+                </span>
+              ) : (
+                <span className="badge badge-main-repo" title="Main repository working tree">
+                  main repo
+                </span>
+              ))}
 
-            {isMinimal ? (
+            {isMinimal && (
               <>
                 <button
                   type="button"
@@ -484,12 +480,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                   {worktree.files.length} file{worktree.files.length === 1 ? '' : 's'}
                 </button>
               </>
-            ) : (
-              worktree.sources.slice(0, 2).map((src) => (
-                <span key={src} className="badge badge-src">
-                  {SOURCE_LABELS[src] ?? src}
-                </span>
-              ))
             )}
           </div>
 
@@ -562,45 +552,34 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             {worktree.exists &&
               !worktree.error &&
               (diffMode === 'uncommitted' ? (
-                conflictedCount === 0 &&
-                worktree.stagedCount === 0 &&
-                worktree.unstagedCount === 0 &&
-                worktree.untrackedCount === 0 ? (
-                  <span className="badge badge-git-clean" title="Working tree clean">
-                    clean
-                  </span>
-                ) : (
-                  <>
-                    {conflictedCount > 0 && (
-                      <span className="badge badge-git-conflict" title="Conflicted files">
-                        {conflictedCount} conflict{conflictedCount === 1 ? '' : 's'}
-                      </span>
-                    )}
-                    {worktree.stagedCount > 0 && (
-                      <span className="badge badge-git-staged" title="Staged files">
-                        {worktree.stagedCount} staged
-                      </span>
-                    )}
-                    {worktree.unstagedCount > 0 && (
-                      <span className="badge badge-git-unstaged" title="Modified unstaged files">
-                        {worktree.unstagedCount} unstaged
-                      </span>
-                    )}
-                    {worktree.untrackedCount > 0 && (
-                      <span className="badge badge-git-untracked" title="Untracked new files">
-                        {worktree.untrackedCount} untracked
-                      </span>
-                    )}
-                  </>
-                )
-              ) : worktree.files.length > 0 ? (
-                <span className="badge badge-git-unstaged" title="Files changed on branch">
-                  {worktree.files.length} changed
-                </span>
+                <>
+                  {conflictedCount > 0 && (
+                    <span className="badge badge-git-conflict" title="Conflicted files">
+                      {conflictedCount} conflict{conflictedCount === 1 ? '' : 's'}
+                    </span>
+                  )}
+                  {worktree.stagedCount > 0 && (
+                    <span className="badge badge-git-staged" title="Staged files">
+                      {worktree.stagedCount} staged
+                    </span>
+                  )}
+                  {worktree.unstagedCount > 0 && (
+                    <span className="badge badge-git-unstaged" title="Modified unstaged files">
+                      {worktree.unstagedCount} unstaged
+                    </span>
+                  )}
+                  {worktree.untrackedCount > 0 && (
+                    <span className="badge badge-git-untracked" title="Untracked new files">
+                      {worktree.untrackedCount} untracked
+                    </span>
+                  )}
+                </>
               ) : (
-                <span className="badge badge-git-clean" title="No branch changes">
-                  clean
-                </span>
+                worktree.files.length > 0 && (
+                  <span className="badge badge-git-unstaged" title="Files changed on branch">
+                    {worktree.files.length} changed
+                  </span>
+                )
               ))}
 
             {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (

@@ -356,6 +356,12 @@ textarea {
   color: var(--text-info);
 }
 
+.badge-main-repo {
+  background: var(--bg-tertiary);
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
 .badge-src {
   background: var(--bg-tertiary);
   color: var(--text-secondary);
@@ -425,13 +431,6 @@ textarea {
 .badge-git-conflict {
   background: var(--bg-danger);
   color: var(--text-danger);
-  flex-shrink: 0;
-}
-
-.badge-git-clean {
-  background: var(--bg-tertiary);
-  color: var(--text-tertiary);
-  font-weight: 500;
   flex-shrink: 0;
 }
 
