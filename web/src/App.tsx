@@ -672,7 +672,7 @@ export const App: React.FC = () => {
             {connected && !loading && worktrees.length === 0 && (
               <div className="empty-state">
                 <div style={{ fontWeight: 600 }}>No Git worktrees detected for this session yet</div>
-                <div style={{ maxWidth: '300px', fontSize: '11.5px' }}>
+                <div style={{ maxWidth: '300px', fontSize: '13px' }}>
                   Edits and terminal commands in custom worktrees are captured automatically via hooks
                   and transcript scanning. You can also paste any worktree path with{' '}
                   <strong>Add Worktree Manually</strong> below.

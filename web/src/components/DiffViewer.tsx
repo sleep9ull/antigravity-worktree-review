@@ -218,7 +218,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                             <tr>
                               <td colSpan={4}>
                                 <form className="diff-inline-comment-box" onSubmit={submitDraft}>
-                                  <div style={{ fontSize: '11px', fontWeight: 600 }}>
+                                  <div style={{ fontSize: '12.5px', fontWeight: 600 }}>
                                     Comment on {filePath} L{draft.lineNumber} ({draft.side})
                                   </div>
                                   <textarea
@@ -305,7 +305,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                             <tr>
                               <td colSpan={5}>
                                 <form className="diff-inline-comment-box" onSubmit={submitDraft}>
-                                  <div style={{ fontSize: '11px', fontWeight: 600 }}>
+                                  <div style={{ fontSize: '12.5px', fontWeight: 600 }}>
                                     Comment on {filePath} L{draft.lineNumber} ({draft.side})
                                   </div>
                                   <textarea
