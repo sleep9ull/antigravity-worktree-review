@@ -28,6 +28,8 @@ const TogglePaneResponseSchema = z.looseObject({
   isError: z.boolean().optional(),
 });
 
+const UPDATE_CHECK_COOLDOWN_MS = 10 * 60 * 1000;
+
 function applyThemeContext(ctx: Partial<McpUiHostContext> | undefined) {
   if (!ctx) return;
   if (ctx.theme) {
@@ -121,14 +123,9 @@ export const App: React.FC = () => {
   const [diffError, setDiffError] = useState<string | null>(null);
 
   const [comments, setComments] = useState<ReviewComment[]>([]);
-  const [showManualAdd, setShowManualAdd] = useState(false);
-  const [manualPathInput, setManualPathInput] = useState('');
-  const [addingWorktree, setAddingWorktree] = useState(false);
   const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
   const [updateInfo, setUpdateInfo] = useState<PluginUpdateInfo | null>(null);
-  const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [updatingPlugin, setUpdatingPlugin] = useState(false);
-  const [upToDateFlash, setUpToDateFlash] = useState(false);
 
   useEffect(() => {
     setExpandedPaths(new Set());
@@ -137,8 +134,8 @@ export const App: React.FC = () => {
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const receivedToolResultRef = useRef(false);
-  const autoCheckedUpdateRef = useRef(false);
-  const upToDateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastUpdateCheckMsRef = useRef(0);
+  const updateCheckInFlightRef = useRef(false);
 
   const fetchPrs = useCallback(async (worktrees: SessionOverview['worktrees'], forceRefresh = false) => {
     if (!worktrees || worktrees.length === 0) {
@@ -396,6 +393,7 @@ export const App: React.FC = () => {
   const handleRefresh = async () => {
     const app = getMcpApp();
     setLoading(true);
+    void checkForUpdates(true);
     try {
       const res = await app.callServerTool({
         name: 'app_list_sessions',
@@ -423,50 +421,6 @@ export const App: React.FC = () => {
       }
     } finally {
       setLoading(false);
-    }
-  };
-
-  const handleAddWorktree = async (rawPath: string): Promise<boolean> => {
-    const targetConv = selectedSessionId || sessions[0]?.id;
-    if (!targetConv) {
-      setBanner({ kind: 'error', text: 'Select or start a session before pinning a worktree.' });
-      return false;
-    }
-    setBanner(null);
-    try {
-      const res = await getMcpApp().callServerTool({
-        name: 'app_manage_worktree',
-        arguments: { conversationId: targetConv, action: 'add', path: rawPath },
-      });
-      if (res.isError) {
-        const msg = res.content?.find((c) => c.type === 'text')?.text || 'Invalid worktree path';
-        setBanner({ kind: 'error', text: msg });
-        return false;
-      }
-      await loadSessionOverview(targetConv, prefs.diffMode, false, false);
-      return true;
-    } catch (err) {
-      setBanner({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Failed to pin worktree',
-      });
-      return false;
-    }
-  };
-
-  const handleManualAddSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = manualPathInput.trim();
-    if (!trimmed || addingWorktree) return;
-    setAddingWorktree(true);
-    try {
-      const ok = await handleAddWorktree(trimmed);
-      if (ok) {
-        setManualPathInput('');
-        setShowManualAdd(false);
-      }
-    } finally {
-      setAddingWorktree(false);
     }
   };
 
@@ -613,66 +567,60 @@ export const App: React.FC = () => {
     setBanner({ kind: 'info', text: 'Sent review comments to conversation.' });
   };
 
-  useEffect(() => {
-    return () => {
-      if (upToDateTimerRef.current) {
-        clearTimeout(upToDateTimerRef.current);
-      }
-    };
-  }, []);
-
-  const handleCheckUpdate = useCallback(async (silent = false) => {
-    if (!silent) {
-      setCheckingUpdate(true);
-      setUpToDateFlash(false);
+  const checkForUpdates = useCallback(async (force = false) => {
+    if (updateCheckInFlightRef.current) return;
+    if (
+      !force &&
+      lastUpdateCheckMsRef.current > 0 &&
+      Date.now() - lastUpdateCheckMsRef.current < UPDATE_CHECK_COOLDOWN_MS
+    ) {
+      return;
     }
+    updateCheckInFlightRef.current = true;
+    lastUpdateCheckMsRef.current = Date.now();
     try {
       const app = getMcpApp();
       const res = await app.callServerTool({
         name: 'app_check_update',
         arguments: {},
       });
+      if (res.isError) return;
       const sc = res.structuredContent as { update?: PluginUpdateInfo } | undefined;
-      const update = sc?.update;
-      if (update) {
-        if (!silent || update.hasUpdate) {
-          setUpdateInfo(update);
-        }
-        if (!silent && update.status === 'up_to_date') {
-          if (upToDateTimerRef.current) {
-            clearTimeout(upToDateTimerRef.current);
-          }
-          setUpToDateFlash(true);
-          upToDateTimerRef.current = setTimeout(() => {
-            setUpToDateFlash(false);
-            upToDateTimerRef.current = null;
-          }, 3500);
-        } else if (!silent && (update.status === 'error' || update.status === 'unsupported')) {
-          setBanner({
-            kind: 'error',
-            text: update.message || 'Failed to check for updates.',
-          });
-        }
+      if (sc?.update) {
+        setUpdateInfo(sc.update);
       }
-    } catch (err) {
-      if (!silent) {
-        setBanner({
-          kind: 'error',
-          text: err instanceof Error ? err.message : 'Failed to check for updates.',
-        });
-      }
+    } catch {
+      // Silent background update check
     } finally {
-      if (!silent) {
-        setCheckingUpdate(false);
-      }
+      updateCheckInFlightRef.current = false;
     }
   }, []);
 
   useEffect(() => {
-    if (!connected || autoCheckedUpdateRef.current) return;
-    autoCheckedUpdateRef.current = true;
-    void handleCheckUpdate(true);
-  }, [connected, handleCheckUpdate]);
+    if (!connected) return;
+    void checkForUpdates(true);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void checkForUpdates(false);
+      }
+    };
+    const intervalId = setInterval(() => {
+      void checkForUpdates(false);
+    }, 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [connected, checkForUpdates]);
+
+  const formatUpdateToolError = (rawMessage: string, fallback: string): string => {
+    const trimmed = rawMessage.trim();
+    if (/not found on mcp server/i.test(trimmed)) {
+      return 'Worktree Review MCP server is running an older version. Please restart it in MCP Servers settings, then reopen the panel.';
+    }
+    return trimmed || fallback;
+  };
 
   const handleApplyUpdate = useCallback(async () => {
     setUpdatingPlugin(true);
@@ -682,6 +630,14 @@ export const App: React.FC = () => {
         name: 'app_apply_update',
         arguments: {},
       });
+      if (res.isError) {
+        const rawMsg = res.content?.find((c) => c.type === 'text')?.text || '';
+        setBanner({
+          kind: 'error',
+          text: formatUpdateToolError(rawMsg, 'Update failed.'),
+        });
+        return;
+      }
       const sc = res.structuredContent as { result?: PluginUpdateApplyResult } | undefined;
       const result = sc?.result;
       if (result?.ok) {
@@ -703,9 +659,10 @@ export const App: React.FC = () => {
         });
       }
     } catch (err) {
+      const rawMsg = err instanceof Error ? err.message : '';
       setBanner({
         kind: 'error',
-        text: err instanceof Error ? err.message : 'Update failed.',
+        text: formatUpdateToolError(rawMsg, 'Update failed.'),
       });
     } finally {
       setUpdatingPlugin(false);
@@ -798,8 +755,7 @@ export const App: React.FC = () => {
                 <div style={{ fontWeight: 600 }}>No Git worktrees detected for this session yet</div>
                 <div style={{ maxWidth: '300px', fontSize: '14.5px' }}>
                   Edits and terminal commands in custom worktrees are captured automatically via hooks
-                  and transcript scanning. You can also paste any worktree path with{' '}
-                  <strong>Add Worktree Manually</strong> below.
+                  and transcript scanning.
                 </div>
               </div>
             )}
@@ -835,73 +791,48 @@ export const App: React.FC = () => {
       />
 
       <footer className="app-footer">
-        {showManualAdd ? (
-          <form className="add-worktree-bar" onSubmit={(e) => void handleManualAddSubmit(e)}>
-            <input
-              type="text"
-              placeholder="/abs/path/to/custom-worktree (or ~/...)"
-              value={manualPathInput}
-              onChange={(e) => setManualPathInput(e.target.value)}
-              autoFocus
-            />
-            <button
-              type="submit"
-              className="btn btn-primary btn-xs"
-              disabled={addingWorktree || !manualPathInput.trim()}
-            >
-              {addingWorktree ? 'Adding…' : 'Add'}
-            </button>
+        <div className="app-footer-row">
+          {updateInfo?.hasUpdate ? (
             <button
               type="button"
-              className="btn btn-xs"
-              onClick={() => setShowManualAdd(false)}
+              className="footer-capsule-btn footer-capsule-update"
+              disabled={updatingPlugin}
+              onClick={() => void handleApplyUpdate()}
+              title={
+                updateInfo.latestCommitSubject
+                  ? `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}: ${updateInfo.latestCommitSubject}`
+                  : `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}`
+              }
             >
-              Cancel
+              <svg
+                width="12"
+                height="12"
+                viewBox="0 0 16 16"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M8 12.5V3.5" />
+                <path d="M4.25 7.25L8 3.5L11.75 7.25" />
+              </svg>
+              <span>{updatingPlugin ? 'updating…' : 'update'}</span>
             </button>
-          </form>
-        ) : (
-          <div className="app-footer-row">
-            {updateInfo?.hasUpdate ? (
-              <button
-                type="button"
-                className="footer-update-btn"
-                disabled={updatingPlugin}
-                onClick={() => void handleApplyUpdate()}
-                title={
-                  updateInfo.latestCommitSubject
-                    ? `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}: ${updateInfo.latestCommitSubject}`
-                    : `Update ${updateInfo.localSha} → ${updateInfo.remoteSha}`
-                }
-              >
-                {updatingPlugin ? 'Updating…' : '⬆️ Update'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="footer-link-btn"
-                disabled={checkingUpdate}
-                onClick={() => void handleCheckUpdate(false)}
-                title={
-                  updateInfo?.message ||
-                  'Check GitHub repository for Worktree Review updates'
-                }
-              >
-                {checkingUpdate
-                  ? 'Checking…'
-                  : upToDateFlash
-                    ? 'Up to date'
-                    : 'Check Updates'}
-              </button>
-            )}
+          ) : updateInfo?.status === 'up_to_date' ? (
             <button
               type="button"
-              className="footer-link-btn"
-              onClick={() => setShowManualAdd(true)}
+              className="footer-capsule-btn footer-capsule-idle"
+              onClick={() => void checkForUpdates(true)}
+              title={`Up to date (${updateInfo.localSha}) — click to re-check`}
             >
-              Add Worktree Manually
+              <span>up to date</span>
             </button>
-          </div>
-        )}
+          ) : (
+            <span className="footer-capsule-placeholder" aria-hidden="true" />
+          )}
+        </div>
       </footer>
     </div>
   );
