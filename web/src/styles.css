@@ -991,3 +991,31 @@ textarea {
 .muted {
   color: var(--text-tertiary);
 }
+
+.app-footer {
+  flex-shrink: 0;
+  padding: 5px 10px;
+  border-top: 1px solid var(--border-secondary);
+  background: var(--bg-secondary);
+}
+
+.app-footer-row {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+}
+
+.footer-link-btn {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  cursor: pointer;
+  transition: color 0.12s ease;
+}
+
+.footer-link-btn:hover {
+  color: var(--text-primary);
+  text-decoration: underline;
+}

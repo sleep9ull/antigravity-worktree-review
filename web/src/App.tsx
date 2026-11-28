@@ -122,9 +122,10 @@ export const App: React.FC = () => {
   const [diffError, setDiffError] = useState<string | null>(null);
 
   const [comments, setComments] = useState<ReviewComment[]>([]);
+  const [showManualAdd, setShowManualAdd] = useState(false);
+  const [manualPathInput, setManualPathInput] = useState('');
+  const [addingWorktree, setAddingWorktree] = useState(false);
 
-  const selectedSessionRef = useRef(selectedSessionId);
-  selectedSessionRef.current = selectedSessionId;
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
   const receivedToolResultRef = useRef(false);
@@ -231,11 +232,7 @@ export const App: React.FC = () => {
       if (sc?.prefs) setPrefs(sc.prefs);
       if (Array.isArray(sc?.sessions)) {
         setSessions(sc.sessions);
-        const firstId = pickDefaultSessionId(sc.sessions);
-        const target =
-          sc.prefs?.followLatest === false && selectedSessionRef.current
-            ? selectedSessionRef.current
-            : firstId;
+        const target = pickDefaultSessionId(sc.sessions);
         if (target) {
           setSelectedSessionId(target);
           await loadSessionOverview(target, sc.prefs?.diffMode, true, false);
@@ -370,19 +367,6 @@ export const App: React.FC = () => {
     await loadSessionOverview(id, prefs.diffMode, true, false);
   };
 
-  const handleToggleFollowLatest = async () => {
-    const nextVal = !prefs.followLatest;
-    setPrefs((p) => ({ ...p, followLatest: nextVal }));
-    try {
-      await getMcpApp().callServerTool({
-        name: 'app_save_prefs',
-        arguments: { followLatest: nextVal },
-      });
-    } catch {
-      // ignore preference persistence errors
-    }
-  };
-
   const handleChangeDiffMode = async (mode: 'uncommitted' | 'branch') => {
     setPrefs((p) => ({ ...p, diffMode: mode }));
     setSelectedFile(null);
@@ -424,15 +408,19 @@ export const App: React.FC = () => {
       let target = selectedSessionId;
       if (Array.isArray(sc?.sessions)) {
         setSessions(sc.sessions);
-        if (!target && sc.sessions.length > 0) {
-          const fallbackId = pickDefaultSessionId(sc.sessions);
-          target = fallbackId;
-          setSelectedSessionId(fallbackId);
+        if (sc.sessions.length > 0) {
+          target = pickDefaultSessionId(sc.sessions) || selectedSessionId;
         }
+      }
+      const switchedSession = Boolean(target && target !== selectedSessionId);
+      if (switchedSession) {
+        setSelectedSessionId(target);
+        setSelectedFile(null);
+        setFileDiff(null);
       }
       if (target) {
         await loadSessionOverview(target, prefs.diffMode, true, true);
-        if (selectedFile) {
+        if (!switchedSession && selectedFile) {
           await loadFileDiff(selectedFile, prefs.diffMode);
         }
       }
@@ -466,6 +454,22 @@ export const App: React.FC = () => {
         text: err instanceof Error ? err.message : 'Failed to pin worktree',
       });
       return false;
+    }
+  };
+
+  const handleManualAddSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = manualPathInput.trim();
+    if (!trimmed || addingWorktree) return;
+    setAddingWorktree(true);
+    try {
+      const ok = await handleAddWorktree(trimmed);
+      if (ok) {
+        setManualPathInput('');
+        setShowManualAdd(false);
+      }
+    } finally {
+      setAddingWorktree(false);
     }
   };
 
@@ -646,14 +650,11 @@ export const App: React.FC = () => {
       <HeaderBar
         sessions={sessions}
         selectedSessionId={selectedSessionId}
-        followLatest={prefs.followLatest}
         diffMode={prefs.diffMode}
         loading={loading}
         onSelectSession={(id) => void handleSelectSession(id)}
-        onToggleFollowLatest={() => void handleToggleFollowLatest()}
         onChangeDiffMode={(m) => void handleChangeDiffMode(m)}
         onRefresh={() => void handleRefresh()}
-        onAddWorktree={handleAddWorktree}
       />
 
       {banner && (
@@ -683,7 +684,7 @@ export const App: React.FC = () => {
                 <div style={{ maxWidth: '300px', fontSize: '11.5px' }}>
                   Edits and terminal commands in custom worktrees are captured automatically via hooks
                   and transcript scanning. You can also paste any worktree path with{' '}
-                  <strong>+ Worktree</strong> above.
+                  <strong>Add Worktree Manually</strong> below.
                 </div>
               </div>
             )}
@@ -750,6 +751,44 @@ export const App: React.FC = () => {
         onAttachToPrompt={handleAttachToPrompt}
         onSendToChat={handleSendToChat}
       />
+
+      <footer className="app-footer">
+        {showManualAdd ? (
+          <form className="add-worktree-bar" onSubmit={(e) => void handleManualAddSubmit(e)}>
+            <input
+              type="text"
+              placeholder="/abs/path/to/custom-worktree (or ~/...)"
+              value={manualPathInput}
+              onChange={(e) => setManualPathInput(e.target.value)}
+              autoFocus
+            />
+            <button
+              type="submit"
+              className="btn btn-primary btn-xs"
+              disabled={addingWorktree || !manualPathInput.trim()}
+            >
+              {addingWorktree ? 'Adding…' : 'Add'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-xs"
+              onClick={() => setShowManualAdd(false)}
+            >
+              Cancel
+            </button>
+          </form>
+        ) : (
+          <div className="app-footer-row">
+            <button
+              type="button"
+              className="footer-link-btn"
+              onClick={() => setShowManualAdd(true)}
+            >
+              Add Worktree Manually
+            </button>
+          </div>
+        )}
+      </footer>
     </div>
   );
 };
