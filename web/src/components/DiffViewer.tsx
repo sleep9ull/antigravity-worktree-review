@@ -1,6 +1,32 @@
 import React, { useMemo, useState } from 'react';
-import { buildSplitRows, parseUnifiedDiff, type DiffLine } from '../diffParser';
+import {
+  buildSplitRows,
+  parseUnifiedDiff,
+  type DiffHunk,
+  type DiffLine,
+} from '../diffParser';
 import type { FileDiffPayload, ReviewComment } from '../types';
+import { FileTypeIcon } from './FileTypeIcon';
+
+function formatHunkRange(hunk: DiffHunk): string {
+  const newNums = hunk.lines
+    .map((l) => l.newNum)
+    .filter((n): n is number => n !== null);
+  if (newNums.length > 0) {
+    const start = newNums[0];
+    const end = newNums[newNums.length - 1];
+    return start === end ? `Line ${start}` : `Lines ${start}–${end}`;
+  }
+  const oldNums = hunk.lines
+    .map((l) => l.oldNum)
+    .filter((n): n is number => n !== null);
+  if (oldNums.length > 0) {
+    const start = oldNums[0];
+    const end = oldNums[oldNums.length - 1];
+    return start === end ? `Deleted line ${start}` : `Deleted lines ${start}–${end}`;
+  }
+  return `Line ${hunk.newStart || hunk.oldStart}`;
+}
 
 interface DiffViewerProps {
   worktreePath: string;
@@ -49,6 +75,18 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
 
   const hunks = useMemo(() => (diff?.patch ? parseUnifiedDiff(diff.patch) : []), [diff?.patch]);
 
+  const fileTotals = useMemo(() => {
+    let added = 0;
+    let deleted = 0;
+    for (const hunk of hunks) {
+      for (const line of hunk.lines) {
+        if (line.type === 'add') added++;
+        else if (line.type === 'del') deleted++;
+      }
+    }
+    return { added, deleted };
+  }, [hunks]);
+
   const fileComments = useMemo(
     () => comments.filter((c) => c.worktreePath === worktreePath && c.filePath === filePath),
     [comments, worktreePath, filePath],
@@ -89,7 +127,8 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
     return matched.map((c) => (
       <div key={c.id} className="existing-comment-card">
         <div>
-          <strong>L{c.lineNumber}</strong>: {c.comment}
+          <span className="existing-comment-ln">L{c.lineNumber}</span>
+          {c.comment}
         </div>
         <button
           type="button"
@@ -106,44 +145,65 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
   return (
     <div className="diff-pane">
       <div className="diff-header">
-        <div className="diff-title">
-          <button type="button" className="btn btn-xs" onClick={onBack}>
-            ← Files
-          </button>
-          <span className="badge badge-src">{repoName}</span>
-          <span className="diff-file-name" title={filePath}>
-            {filePath}
-          </span>
-          {diffMode === 'uncommitted' && staged && <span className="badge badge-wt">Staged</span>}
-          {diffMode === 'branch' && <span className="badge badge-wt">Branch</span>}
+        <div className="diff-header-top">
+          <div className="diff-header-nav">
+            <button type="button" className="btn btn-xs diff-ghost-btn" onClick={onBack}>
+              ← Files
+            </button>
+            <span className="diff-repo-name" title={repoName}>
+              {repoName}
+            </span>
+            {diffMode === 'uncommitted' && staged && (
+              <span className="badge badge-wt diff-mode-badge">staged</span>
+            )}
+            {diffMode === 'branch' && (
+              <span className="badge badge-wt diff-mode-badge">branch</span>
+            )}
+          </div>
+
+          <div className="diff-header-controls">
+            <div className="segmented diff-segmented">
+              <button
+                type="button"
+                className={diffLayout === 'stacked' ? 'active' : ''}
+                onClick={() => onChangeLayout('stacked')}
+              >
+                Stacked
+              </button>
+              <button
+                type="button"
+                className={diffLayout === 'split' ? 'active' : ''}
+                onClick={() => onChangeLayout('split')}
+              >
+                Split
+              </button>
+            </div>
+            {diff?.absolutePath && (
+              <button
+                type="button"
+                className="btn btn-xs diff-ghost-btn"
+                onClick={() => onOpenInEditor(diff.absolutePath)}
+                title="Open file in Antigravity side panel"
+              >
+                Open ↗
+              </button>
+            )}
+          </div>
         </div>
 
-        <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <div className="segmented">
-            <button
-              type="button"
-              className={diffLayout === 'stacked' ? 'active' : ''}
-              onClick={() => onChangeLayout('stacked')}
-            >
-              Stacked
-            </button>
-            <button
-              type="button"
-              className={diffLayout === 'split' ? 'active' : ''}
-              onClick={() => onChangeLayout('split')}
-            >
-              Split
-            </button>
+        <div className="diff-header-file">
+          <div className="diff-file-left">
+            <FileTypeIcon filePath={filePath} />
+            <span className="diff-file-name" title={filePath}>
+              {filePath}
+            </span>
           </div>
-          {diff?.absolutePath && (
-            <button
-              type="button"
-              className="btn btn-xs"
-              onClick={() => onOpenInEditor(diff.absolutePath)}
-              title="Open file in Antigravity side panel"
-            >
-              Open ↗
-            </button>
+
+          {(fileTotals.added > 0 || fileTotals.deleted > 0) && (
+            <span className="file-stats diff-file-stats">
+              {fileTotals.added > 0 && <span className="stat-add">+{fileTotals.added}</span>}
+              {fileTotals.deleted > 0 && <span className="stat-del">-{fileTotals.deleted}</span>}
+            </span>
           )}
         </div>
       </div>
@@ -169,7 +229,9 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
           !diff?.isBinary &&
           hunks.map((hunk, hIdx) => (
             <div key={hIdx}>
-              <div className="diff-hunk-hdr">{hunk.header}</div>
+              <div className="diff-hunk-hdr" title={hunk.header}>
+                {formatHunkRange(hunk)}
+              </div>
               {diffLayout === 'stacked' ? (
                 <table className="diff-table">
                   <tbody>
@@ -184,6 +246,12 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                             ? 'diff-line-del'
                             : '';
                       const prefix = line.type === 'add' ? '+' : line.type === 'del' ? '-' : ' ';
+                      const prefixCls =
+                        line.type === 'add'
+                          ? 'diff-prefix-add'
+                          : line.type === 'del'
+                            ? 'diff-prefix-del'
+                            : 'diff-prefix-ctx';
 
                       return (
                         <React.Fragment key={key}>
@@ -201,7 +269,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                               </button>
                             </td>
                             <td className="diff-code">
-                              {prefix}
+                              <span className={`diff-prefix ${prefixCls}`}>{prefix}</span>
                               {line.text}
                             </td>
                           </tr>
@@ -214,7 +282,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                             <tr>
                               <td colSpan={4}>
                                 <form className="diff-inline-comment-box" onSubmit={submitDraft}>
-                                  <div style={{ fontSize: '14px', fontWeight: 600 }}>
+                                  <div className="diff-inline-comment-title">
                                     Comment on {filePath} L{draft.lineNumber} ({draft.side})
                                   </div>
                                   <textarea
@@ -265,7 +333,18 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                                 row.left?.type === 'del' ? 'diff-line-del' : ''
                               }`}
                             >
-                              {row.left ? `${row.left.type === 'del' ? '-' : ' '}${row.left.text}` : ''}
+                              {row.left && (
+                                <>
+                                  <span
+                                    className={`diff-prefix ${
+                                      row.left.type === 'del' ? 'diff-prefix-del' : 'diff-prefix-ctx'
+                                    }`}
+                                  >
+                                    {row.left.type === 'del' ? '-' : ' '}
+                                  </span>
+                                  {row.left.text}
+                                </>
+                              )}
                             </td>
                             <td className={`diff-ln ${row.right?.type === 'add' ? 'diff-line-add' : ''}`}>
                               {row.right?.newNum ?? ''}
@@ -283,9 +362,18 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                               )}
                             </td>
                             <td className={`diff-code ${row.right?.type === 'add' ? 'diff-line-add' : ''}`}>
-                              {row.right
-                                ? `${row.right.type === 'add' ? '+' : ' '}${row.right.text}`
-                                : ''}
+                              {row.right && (
+                                <>
+                                  <span
+                                    className={`diff-prefix ${
+                                      row.right.type === 'add' ? 'diff-prefix-add' : 'diff-prefix-ctx'
+                                    }`}
+                                  >
+                                    {row.right.type === 'add' ? '+' : ' '}
+                                  </span>
+                                  {row.right.text}
+                                </>
+                              )}
                             </td>
                           </tr>
                           {(renderCommentsForLine('old', row.left?.oldNum ?? null) ||
@@ -301,7 +389,7 @@ export const DiffViewer: React.FC<DiffViewerProps> = ({
                             <tr>
                               <td colSpan={5}>
                                 <form className="diff-inline-comment-box" onSubmit={submitDraft}>
-                                  <div style={{ fontSize: '14px', fontWeight: 600 }}>
+                                  <div className="diff-inline-comment-title">
                                     Comment on {filePath} L{draft.lineNumber} ({draft.side})
                                   </div>
                                   <textarea
