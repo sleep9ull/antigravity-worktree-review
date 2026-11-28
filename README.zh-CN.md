@@ -30,6 +30,10 @@
 
 ---
 
+<p align="center">
+  <img src="./assets/preview.jpg" width="780" alt="Antigravity Worktree Review — 多仓库与自定义 Worktree 审查看板" />
+</p>
+
 当你在同一个会话中跨越多个仓库开发，或把 `git worktree` 创建在 Antigravity 默认约定目录之外时，原生 **Review** 面板往往无法捕获这些目录的改动。**Worktree Review**（`worktree-review`）挂载在会话右上角 **Overview > Plugins > Worktree Review**（以及侧边栏 `+` 菜单），自动追踪当前 Session 触达的所有 Worktree，提供统一的多仓 Diff 查看、Git 操作与 GitHub PR 状态展示。
 
 ---

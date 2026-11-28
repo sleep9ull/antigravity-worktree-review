@@ -30,6 +30,10 @@
 
 ---
 
+<p align="center">
+  <img src="./assets/preview.jpg" width="780" alt="Antigravity Worktree Review — Multi-Repo & Custom Worktree Dashboard" />
+</p>
+
 When working across multiple repos in one conversation—or creating `git worktree` checkouts outside Antigravity's default conventions—the built-in Review panel often misses those directories. **Worktree Review** (`worktree-review`) integrates into **Overview > Plugins > Worktree Review** (and the side-panel `+` menu), automatically discovers all worktrees touched by the active session, and delivers a unified Git & PR review workflow.
 
 ---
