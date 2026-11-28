@@ -59,6 +59,8 @@ textarea {
 
 /* Header */
 .header-bar {
+  position: relative;
+  z-index: 40;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -73,6 +75,39 @@ textarea {
   align-items: center;
   gap: 6px;
   flex-wrap: wrap;
+}
+
+.header-menu-btn {
+  padding: 0 7px;
+}
+
+.header-diff-menu {
+  min-width: 150px;
+}
+
+.header-menu-label {
+  padding: 4px 8px 3px;
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  color: var(--text-tertiary);
+}
+
+.header-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.header-menu-check {
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--ring-primary);
+  font-weight: 700;
+  flex-shrink: 0;
 }
 
 .session-select-wrap {

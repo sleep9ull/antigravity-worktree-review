@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { SessionItem } from '../types';
 
 interface HeaderBarProps {
@@ -26,6 +26,29 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   onToggleExpandAll,
   onRefresh,
 }) => {
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const handlePointerDown = (e: MouseEvent) => {
+      if (menuRef.current && e.target instanceof Node && !menuRef.current.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [menuOpen]);
+
   const groupedSessions = useMemo(() => {
     const map = new Map<
       string,
@@ -93,21 +116,65 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
           </select>
         </div>
 
-        <div className="segmented" role="group" aria-label="Diff mode">
+        <div className="actions-menu-wrap" ref={menuRef}>
           <button
             type="button"
-            className={diffMode === 'uncommitted' ? 'active' : ''}
-            onClick={() => onChangeDiffMode('uncommitted')}
+            className={`btn btn-xs header-menu-btn ${menuOpen ? 'btn-active' : ''}`}
+            aria-label="Diff mode menu"
+            aria-haspopup="menu"
+            aria-expanded={menuOpen}
+            title={`Diff mode: ${diffMode === 'branch' ? 'Branch' : 'Uncommitted'}`}
+            onClick={() => setMenuOpen((v) => !v)}
           >
-            Uncommitted
+            <svg
+              width="14"
+              height="14"
+              viewBox="0 0 16 16"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              aria-hidden="true"
+            >
+              <path d="M2.5 4h11" />
+              <path d="M2.5 8h11" />
+              <path d="M2.5 12h11" />
+            </svg>
           </button>
-          <button
-            type="button"
-            className={diffMode === 'branch' ? 'active' : ''}
-            onClick={() => onChangeDiffMode('branch')}
-          >
-            Branch
-          </button>
+
+          {menuOpen && (
+            <div className="actions-menu actions-menu-right header-diff-menu" role="menu">
+              <div className="header-menu-label">Diff Mode</div>
+              <button
+                type="button"
+                className="actions-menu-item header-menu-item"
+                role="menuitemradio"
+                aria-checked={diffMode === 'uncommitted'}
+                onClick={() => {
+                  onChangeDiffMode('uncommitted');
+                  setMenuOpen(false);
+                }}
+              >
+                <span className="header-menu-check">
+                  {diffMode === 'uncommitted' ? '✓' : ''}
+                </span>
+                <span>Uncommitted</span>
+              </button>
+              <button
+                type="button"
+                className="actions-menu-item header-menu-item"
+                role="menuitemradio"
+                aria-checked={diffMode === 'branch'}
+                onClick={() => {
+                  onChangeDiffMode('branch');
+                  setMenuOpen(false);
+                }}
+              >
+                <span className="header-menu-check">{diffMode === 'branch' ? '✓' : ''}</span>
+                <span>Branch</span>
+              </button>
+            </div>
+          )}
         </div>
 
         <button
