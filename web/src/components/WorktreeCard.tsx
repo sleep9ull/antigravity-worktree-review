@@ -22,7 +22,6 @@ interface WorktreeCardProps {
     includeUnstaged?: boolean;
     amend?: boolean;
   }) => Promise<boolean>;
-  onRemoveWorktree: (worktreePath: string, isPinned: boolean) => void;
 }
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -110,7 +109,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   onOpenInEditor,
   onOpenLink,
   onGitAction,
-  onRemoveWorktree,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [showCommit, setShowCommit] = useState(false);
@@ -162,7 +160,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     };
   }, [showActionsMenu]);
 
-  const isPinned = worktree.sources.includes('pinned');
   const isBusy = busyAction !== null && busyAction.startsWith(`${worktree.worktreePath}::`);
 
   const behindBaseCount = worktree.behindBase ?? 0;
@@ -496,20 +493,10 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             )}
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
-            <span className="file-stats">
-              <span className="stat-add">+{worktree.totalAdded}</span>
-              <span className="stat-del">-{worktree.totalDeleted}</span>
-            </span>
-            <button
-              type="button"
-              className="icon-btn"
-              title={isPinned ? 'Unpin worktree from session' : 'Hide worktree from session'}
-              onClick={() => onRemoveWorktree(worktree.worktreePath, isPinned)}
-            >
-              ×
-            </button>
-          </div>
+          <span className="file-stats" style={{ flexShrink: 0 }}>
+            <span className="stat-add">+{worktree.totalAdded}</span>
+            <span className="stat-del">-{worktree.totalDeleted}</span>
+          </span>
         </div>
 
         {!isMinimal && (

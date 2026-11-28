@@ -486,30 +486,6 @@ export const App: React.FC = () => {
     }
   };
 
-  const handleRemoveWorktree = async (worktreePath: string, isPinned: boolean) => {
-    if (!selectedSessionId) return;
-    try {
-      await getMcpApp().callServerTool({
-        name: 'app_manage_worktree',
-        arguments: {
-          conversationId: selectedSessionId,
-          action: isPinned ? 'unpin' : 'ignore',
-          path: worktreePath,
-        },
-      });
-      if (selectedFile?.worktreePath === worktreePath) {
-        setSelectedFile(null);
-        setFileDiff(null);
-      }
-      await loadSessionOverview(selectedSessionId, prefs.diffMode, false, false);
-    } catch (err) {
-      setBanner({
-        kind: 'error',
-        text: err instanceof Error ? err.message : 'Failed to remove worktree',
-      });
-    }
-  };
-
   const handleSelectFile = (worktreePath: string, file: FileEntry, staged: boolean) => {
     const wt = overview?.worktrees.find((w) => w.worktreePath === worktreePath);
     const next = {
@@ -718,7 +694,6 @@ export const App: React.FC = () => {
                 onOpenInEditor={(abs) => void handleOpenInEditor(abs)}
                 onOpenLink={(url) => void handleOpenLink(url)}
                 onGitAction={handleGitAction}
-                onRemoveWorktree={(p, pinned) => void handleRemoveWorktree(p, pinned)}
               />
             ))}
           </div>
