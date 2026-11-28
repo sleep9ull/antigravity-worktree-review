@@ -305,6 +305,7 @@ textarea {
   flex: 1;
   min-width: 0;
   overflow-y: auto;
+  scrollbar-gutter: stable;
   padding: 8px 10px 16px;
   display: flex;
   flex-direction: column;
@@ -357,6 +358,7 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
+  flex-wrap: nowrap;
 }
 
 .wt-title-btn {
@@ -374,6 +376,7 @@ textarea {
   gap: 6px;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .wt-collapse-btn {
@@ -387,6 +390,15 @@ textarea {
   font-size: 17px;
   color: var(--text-primary);
   min-width: 0;
+  flex-shrink: 1;
+}
+
+.wt-chevron {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  flex-shrink: 0;
 }
 
 .wt-repo-name {
@@ -410,12 +422,14 @@ textarea {
 .badge-wt {
   background: var(--bg-info);
   color: var(--text-info);
+  flex-shrink: 0;
 }
 
 .badge-main-repo {
   background: var(--bg-tertiary);
   color: var(--text-secondary);
   font-weight: 500;
+  flex-shrink: 0;
 }
 
 .badge-src {
@@ -574,30 +588,11 @@ textarea {
 }
 
 .wt-card.collapsed .wt-header {
-  padding: 6px 9px;
   gap: 0;
 }
 
 .wt-card.collapsed .wt-header:hover {
   background: var(--bg-tertiary);
-}
-
-.wt-card.collapsed .wt-title-row {
-  flex-wrap: nowrap;
-}
-
-.wt-card.collapsed .wt-title-left {
-  overflow: hidden;
-}
-
-.wt-card.collapsed .wt-collapse-btn {
-  min-width: 0;
-  flex-shrink: 1;
-}
-
-.wt-card.collapsed .badge-wt,
-.wt-card.collapsed .badge-main-repo {
-  flex-shrink: 0;
 }
 
 .actions-menu-wrap {
