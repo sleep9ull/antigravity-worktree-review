@@ -1,12 +1,36 @@
-<p align="center">
-  <a href="./README.md">English</a> | <strong>简体中文</strong>
+<div align="center">
+
+<img src="./assets/logo.svg" width="84" height="84" alt="Worktree Review Logo" />
+
+# Antigravity Worktree Review
+
+**专为 Antigravity App 打造的多仓库与自定义 `git worktree` 侧边栏 Review 插件。**
+
+<p>
+  <a href="https://github.com/sleep9ull/antigravity-worktree-review/blob/main/package.json"><img src="https://img.shields.io/github/package-json/v/sleep9ull/antigravity-worktree-review?style=flat-square&color=4F46E5" alt="Version" /></a>
+  <a href="https://github.com/modelcontextprotocol/ext-apps"><img src="https://img.shields.io/badge/MCP-App-10B981?style=flat-square" alt="MCP App" /></a>
+  <img src="https://img.shields.io/badge/Antigravity-v2.34%2B-6366F1?style=flat-square" alt="Antigravity v2.34+" />
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/sleep9ull/antigravity-worktree-review?style=flat-square&color=3B82F6" alt="License: MIT" /></a>
+  <a href="https://github.com/sleep9ull/antigravity-worktree-review/stargazers"><img src="https://img.shields.io/github/stars/sleep9ull/antigravity-worktree-review?style=flat-square&logo=github" alt="GitHub Stars" /></a>
 </p>
 
-# Antigravity Worktree Review (`worktree-review`)
+<p>
+  <a href="./README.md">English</a> · <strong>简体中文</strong>
+</p>
 
-一个专为 **Antigravity App** 打造的 **MCP App** 侧边栏插件，用于在单个 Antigravity Session 中同时查看与管理多个 Git 仓库及**非规范路径的自定义 `git worktree`**。
+<p>
+  <a href="#核心特性">核心特性</a> ·
+  <a href="#安装方法">安装方法</a> ·
+  <a href="#使用指南">使用指南</a> ·
+  <a href="#目录结构与开发调试">开发调试</a>
+</p>
 
-当你在同一个会话中跨越多个仓库开发，或把 `git worktree` 创建在 Antigravity 默认约定目录之外时，原生 **Review** 面板往往无法捕获这些目录的改动。**Worktree Review** 挂载在会话右上角 **Overview > Plugins > Worktree Review**（以及侧边栏 `+` 菜单），自动追踪当前 Session 触达的所有 Worktree，提供统一的多仓 Diff 查看、Git 操作与 GitHub PR 状态展示。
+</div>
+
+---
+
+当你在同一个会话中跨越多个仓库开发，或把 `git worktree` 创建在 Antigravity 默认约定目录之外时，原生 **Review** 面板往往无法捕获这些目录的改动。**Worktree Review**（`worktree-review`）挂载在会话右上角 **Overview > Plugins > Worktree Review**（以及侧边栏 `+` 菜单），自动追踪当前 Session 触达的所有 Worktree，提供统一的多仓 Diff 查看、Git 操作与 GitHub PR 状态展示。
 
 ---
 

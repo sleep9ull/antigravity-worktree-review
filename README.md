@@ -1,12 +1,36 @@
-<p align="center">
-  <strong>English</strong> | <a href="./README.zh-CN.md">简体中文</a>
+<div align="center">
+
+<img src="./assets/logo.svg" width="84" height="84" alt="Worktree Review Logo" />
+
+# Antigravity Worktree Review
+
+**Multi-repository & custom `git worktree` review side panel for Antigravity App.**
+
+<p>
+  <a href="https://github.com/sleep9ull/antigravity-worktree-review/blob/main/package.json"><img src="https://img.shields.io/github/package-json/v/sleep9ull/antigravity-worktree-review?style=flat-square&color=4F46E5" alt="Version" /></a>
+  <a href="https://github.com/modelcontextprotocol/ext-apps"><img src="https://img.shields.io/badge/MCP-App-10B981?style=flat-square" alt="MCP App" /></a>
+  <img src="https://img.shields.io/badge/Antigravity-v2.34%2B-6366F1?style=flat-square" alt="Antigravity v2.34+" />
+  <a href="https://nodejs.org"><img src="https://img.shields.io/badge/Node.js-%3E%3D20-339933?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js >= 20" /></a>
+  <a href="./LICENSE"><img src="https://img.shields.io/github/license/sleep9ull/antigravity-worktree-review?style=flat-square&color=3B82F6" alt="License: MIT" /></a>
+  <a href="https://github.com/sleep9ull/antigravity-worktree-review/stargazers"><img src="https://img.shields.io/github/stars/sleep9ull/antigravity-worktree-review?style=flat-square&logo=github" alt="GitHub Stars" /></a>
 </p>
 
-# Antigravity Worktree Review (`worktree-review`)
+<p>
+  <strong>English</strong> · <a href="./README.zh-CN.md">简体中文</a>
+</p>
 
-An **MCP App** side-panel plugin for **Antigravity App** designed to inspect Git status, file diffs, and GitHub pull requests across multiple repositories and **custom-path `git worktree` directories** within a single Antigravity session.
+<p>
+  <a href="#key-features">Features</a> ·
+  <a href="#installation">Installation</a> ·
+  <a href="#usage">Usage</a> ·
+  <a href="#project-structure--development">Development</a>
+</p>
 
-When working across multiple repos in one conversation—or creating `git worktree` checkouts outside Antigravity's default conventions—the built-in Review panel often misses those directories. **Worktree Review** integrates into **Overview > Plugins > Worktree Review** (and the side-panel `+` menu), automatically discovers all worktrees touched by the active session, and delivers a unified Git & PR review workflow.
+</div>
+
+---
+
+When working across multiple repos in one conversation—or creating `git worktree` checkouts outside Antigravity's default conventions—the built-in Review panel often misses those directories. **Worktree Review** (`worktree-review`) integrates into **Overview > Plugins > Worktree Review** (and the side-panel `+` menu), automatically discovers all worktrees touched by the active session, and delivers a unified Git & PR review workflow.
 
 ---
 
