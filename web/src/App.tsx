@@ -125,6 +125,11 @@ export const App: React.FC = () => {
   const [showManualAdd, setShowManualAdd] = useState(false);
   const [manualPathInput, setManualPathInput] = useState('');
   const [addingWorktree, setAddingWorktree] = useState(false);
+  const [expandedPaths, setExpandedPaths] = useState<Set<string>>(() => new Set());
+
+  useEffect(() => {
+    setExpandedPaths(new Set());
+  }, [selectedSessionId]);
 
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
@@ -621,15 +626,40 @@ export const App: React.FC = () => {
 
   const worktrees = useMemo(() => overview?.worktrees ?? [], [overview]);
 
+  const allExpanded =
+    worktrees.length > 0 && worktrees.every((wt) => expandedPaths.has(wt.worktreePath));
+
+  const handleToggleExpandAll = () => {
+    if (worktrees.length === 0) return;
+    setExpandedPaths(
+      allExpanded ? new Set() : new Set(worktrees.map((wt) => wt.worktreePath)),
+    );
+  };
+
+  const handleToggleCard = (worktreePath: string) => {
+    setExpandedPaths((prev) => {
+      const next = new Set(prev);
+      if (next.has(worktreePath)) {
+        next.delete(worktreePath);
+      } else {
+        next.add(worktreePath);
+      }
+      return next;
+    });
+  };
+
   return (
     <div ref={shellRef} className="app-shell">
       <HeaderBar
         sessions={sessions}
         selectedSessionId={selectedSessionId}
         diffMode={prefs.diffMode}
+        allExpanded={allExpanded}
+        hasWorktrees={worktrees.length > 0}
         loading={loading}
         onSelectSession={(id) => void handleSelectSession(id)}
         onChangeDiffMode={(m) => void handleChangeDiffMode(m)}
+        onToggleExpandAll={handleToggleExpandAll}
         onRefresh={() => void handleRefresh()}
       />
 
@@ -671,12 +701,14 @@ export const App: React.FC = () => {
                 worktree={wt}
                 prResult={prs[wt.worktreePath]}
                 diffMode={prefs.diffMode}
+                collapsed={!expandedPaths.has(wt.worktreePath)}
                 selectedFile={selectedFile}
                 busyAction={busyAction}
                 canOpenLinks={Boolean(hostCaps?.openLinks)}
                 onSelectFile={handleSelectFile}
                 onOpenInEditor={(abs) => void handleOpenInEditor(abs)}
                 onOpenLink={(url) => void handleOpenLink(url)}
+                onToggleCollapsed={() => handleToggleCard(wt.worktreePath)}
                 onGitAction={handleGitAction}
               />
             ))}

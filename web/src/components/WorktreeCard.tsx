@@ -7,12 +7,14 @@ interface WorktreeCardProps {
   worktree: WorktreeStatus;
   prResult?: PrLookupResult;
   diffMode: 'uncommitted' | 'branch';
+  collapsed: boolean;
   selectedFile: { worktreePath: string; filePath: string; staged: boolean } | null;
   busyAction: string | null;
   canOpenLinks: boolean;
   onSelectFile: (worktreePath: string, file: FileEntry, staged: boolean) => void;
   onOpenInEditor: (absolutePath: string) => void;
   onOpenLink: (url: string) => void;
+  onToggleCollapsed: () => void;
   onGitAction: (params: {
     worktreePath: string;
     action: GitActionType;
@@ -91,15 +93,16 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   worktree,
   prResult,
   diffMode,
+  collapsed,
   selectedFile,
   busyAction,
   canOpenLinks,
   onSelectFile,
   onOpenInEditor,
   onOpenLink,
+  onToggleCollapsed,
   onGitAction,
 }) => {
-  const [collapsed, setCollapsed] = useState(true);
   const [showCommit, setShowCommit] = useState(false);
   const [showActionsMenu, setShowActionsMenu] = useState(false);
   const [menuAlign, setMenuAlign] = useState<'left' | 'right'>('left');
@@ -118,9 +121,15 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [branchCollapsed, setBranchCollapsed] = useState(false);
 
   useEffect(() => {
-    setCollapsed(true);
     setShowCommit(false);
   }, [worktree.worktreePath]);
+
+  useEffect(() => {
+    if (collapsed) {
+      setShowCommit(false);
+      setShowActionsMenu(false);
+    }
+  }, [collapsed]);
 
   useEffect(() => {
     setShowAllStaged(false);
@@ -413,7 +422,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
           type="button"
           className="wt-title-row wt-title-btn"
           aria-expanded={!collapsed}
-          onClick={() => setCollapsed((v) => !v)}
+          onClick={onToggleCollapsed}
         >
           <div className="wt-title-left">
             <span className="wt-collapse-btn">

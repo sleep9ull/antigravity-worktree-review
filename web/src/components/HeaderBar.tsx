@@ -5,9 +5,12 @@ interface HeaderBarProps {
   sessions: SessionItem[];
   selectedSessionId: string;
   diffMode: 'uncommitted' | 'branch';
+  allExpanded: boolean;
+  hasWorktrees: boolean;
   loading: boolean;
   onSelectSession: (id: string) => void;
   onChangeDiffMode: (mode: 'uncommitted' | 'branch') => void;
+  onToggleExpandAll: () => void;
   onRefresh: () => void;
 }
 
@@ -15,9 +18,12 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
   sessions,
   selectedSessionId,
   diffMode,
+  allExpanded,
+  hasWorktrees,
   loading,
   onSelectSession,
   onChangeDiffMode,
+  onToggleExpandAll,
   onRefresh,
 }) => {
   const groupedSessions = useMemo(() => {
@@ -103,6 +109,16 @@ export const HeaderBar: React.FC<HeaderBarProps> = ({
             Branch
           </button>
         </div>
+
+        <button
+          type="button"
+          className="btn btn-xs"
+          disabled={!hasWorktrees}
+          onClick={onToggleExpandAll}
+          title={allExpanded ? 'Collapse all repositories' : 'Expand all repositories'}
+        >
+          {allExpanded ? 'Collapse All' : 'Expand All'}
+        </button>
       </div>
     </header>
   );
