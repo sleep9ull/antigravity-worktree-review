@@ -570,14 +570,14 @@ textarea {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
   flex-wrap: wrap;
 }
 
 .wt-meta-left {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex-wrap: wrap;
   min-width: 0;
 }
@@ -587,6 +587,22 @@ textarea {
   align-items: center;
   gap: 4px;
   flex-wrap: wrap;
+}
+
+.wt-meta-row .badge {
+  font-size: 12px;
+  padding: 1px 4px;
+}
+
+.wt-meta-row .badge svg {
+  width: 11px;
+  height: 11px;
+}
+
+.wt-meta-row .btn-xs {
+  height: 23px;
+  padding: 0 6px;
+  font-size: 12px;
 }
 
 .wt-card.collapsed .wt-header {
