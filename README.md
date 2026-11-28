@@ -14,7 +14,7 @@
   3. **显式固定（Pin）与规则协同**：内置 Agent 规则提示（`rules/AGENTS.md`）+ 面板底部 **`Add Worktree Manually`** 入口，支持随时手动绑定任意自定义路径，并自动识别 linked worktree（`worktree` / `main repo` 标签）与所属主仓库名。
 - **多仓库 & Worktree 聚合看板**
   - 默认自动校准并显示当前最新活跃 Session，顶部支持按项目切换会话并通过 **`Refresh`** 手动刷新与重新校准当前 Session；
-  - 支持 **`Normal | Minimal`** 视图切换（`Minimal` 极简模式下每个仓库折叠精简为单行：`repo name` + `worktree`/`main repo` + `+/-`，点击仓库名仍可展开文件列表）；
+  - 每个仓库默认折叠为单行紧凑视图（`repo name` + `worktree`/`main repo` + `+/-`），点击仓库名即可展开完整详情、操作区与文件列表；
   - 分支旁实时显示文件级 Git 状态胶囊（`staged`、`unstaged`、`untracked`、`conflict`）、Upstream `↑ahead ↓behind` 与 `+added -deleted` 统计；
   - 支持 **`Uncommitted`**（Staged / Changes / Untracked，支持折叠）与 **`Branch`**（基于 `merge-base` 对比主干分支）模式切换。
 - **GitHub PR 状态集成**

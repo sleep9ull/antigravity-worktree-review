@@ -311,6 +311,15 @@ textarea {
   gap: 6px;
 }
 
+.wt-title-btn {
+  width: 100%;
+  border: none;
+  background: transparent;
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+}
+
 .wt-title-left {
   display: flex;
   align-items: center;
@@ -323,7 +332,6 @@ textarea {
   border: none;
   background: transparent;
   padding: 0;
-  cursor: pointer;
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -517,26 +525,30 @@ textarea {
   flex-wrap: wrap;
 }
 
-.wt-card.minimal .wt-header {
+.wt-card.collapsed .wt-header {
   padding: 6px 9px;
   gap: 0;
 }
 
-.wt-card.minimal .wt-title-row {
+.wt-card.collapsed .wt-header:hover {
+  background: var(--bg-tertiary);
+}
+
+.wt-card.collapsed .wt-title-row {
   flex-wrap: nowrap;
 }
 
-.wt-card.minimal .wt-title-left {
+.wt-card.collapsed .wt-title-left {
   overflow: hidden;
 }
 
-.wt-card.minimal .wt-collapse-btn {
+.wt-card.collapsed .wt-collapse-btn {
   min-width: 0;
   flex-shrink: 1;
 }
 
-.wt-card.minimal .badge-wt,
-.wt-card.minimal .badge-main-repo {
+.wt-card.collapsed .badge-wt,
+.wt-card.collapsed .badge-main-repo {
   flex-shrink: 0;
 }
 

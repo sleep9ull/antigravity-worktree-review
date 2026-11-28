@@ -7,7 +7,6 @@ interface WorktreeCardProps {
   worktree: WorktreeStatus;
   prResult?: PrLookupResult;
   diffMode: 'uncommitted' | 'branch';
-  viewMode: 'normal' | 'minimal';
   selectedFile: { worktreePath: string; filePath: string; staged: boolean } | null;
   busyAction: string | null;
   canOpenLinks: boolean;
@@ -92,7 +91,6 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   worktree,
   prResult,
   diffMode,
-  viewMode,
   selectedFile,
   busyAction,
   canOpenLinks,
@@ -101,7 +99,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   onOpenLink,
   onGitAction,
 }) => {
-  const [collapsed, setCollapsed] = useState(false);
+  const [collapsed, setCollapsed] = useState(true);
   const [showCommit, setShowCommit] = useState(false);
   const [showActionsMenu, setShowActionsMenu] = useState(false);
   const [menuAlign, setMenuAlign] = useState<'left' | 'right'>('left');
@@ -118,7 +116,11 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   const [stagedCollapsed, setStagedCollapsed] = useState(false);
   const [changesCollapsed, setChangesCollapsed] = useState(false);
   const [branchCollapsed, setBranchCollapsed] = useState(false);
-  const [minimalExpanded, setMinimalExpanded] = useState(false);
+
+  useEffect(() => {
+    setCollapsed(true);
+    setShowCommit(false);
+  }, [worktree.worktreePath]);
 
   useEffect(() => {
     setShowAllStaged(false);
@@ -127,9 +129,8 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     setStagedCollapsed(false);
     setChangesCollapsed(false);
     setBranchCollapsed(false);
-    setMinimalExpanded(false);
     setShowActionsMenu(false);
-  }, [worktree.worktreePath, diffMode, viewMode]);
+  }, [worktree.worktreePath, diffMode]);
 
   useEffect(() => {
     if (!showActionsMenu) return;
@@ -405,24 +406,20 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     );
   };
 
-  const isMinimal = viewMode === 'minimal';
-  const showBody = isMinimal ? minimalExpanded : !collapsed;
-
   return (
-    <section className={`wt-card ${isMinimal ? 'minimal' : ''}`}>
+    <section className={`wt-card ${collapsed ? 'collapsed' : ''}`}>
       <div className="wt-header">
-        <div className="wt-title-row">
+        <button
+          type="button"
+          className="wt-title-row wt-title-btn"
+          aria-expanded={!collapsed}
+          onClick={() => setCollapsed((v) => !v)}
+        >
           <div className="wt-title-left">
-            <button
-              type="button"
-              className="wt-collapse-btn"
-              onClick={() =>
-                isMinimal ? setMinimalExpanded((v) => !v) : setCollapsed((v) => !v)
-              }
-            >
-              <span>{(isMinimal ? !minimalExpanded : collapsed) ? '▸' : '▾'}</span>
+            <span className="wt-collapse-btn">
+              <span>{collapsed ? '▸' : '▾'}</span>
               <span className="wt-repo-name">{worktree.repoName}</span>
-            </button>
+            </span>
 
             {worktree.exists &&
               (worktree.isLinkedWorktree ? (
@@ -440,9 +437,9 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
             <span className="stat-add">+{worktree.totalAdded}</span>
             <span className="stat-del">-{worktree.totalDeleted}</span>
           </span>
-        </div>
+        </button>
 
-        {!isMinimal && (
+        {!collapsed && (
           <div className="wt-path-row">
             <button
               type="button"
@@ -474,7 +471,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
           </div>
         )}
 
-        {!isMinimal && (
+        {!collapsed && (
           <div className="wt-meta-row">
             <div className="wt-meta-left">
               <span className="badge badge-branch" title={worktree.branch}>
@@ -697,7 +694,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         )}
       </div>
 
-      {!isMinimal && showCommit && (
+      {!collapsed && showCommit && (
         <form className="commit-drawer" onSubmit={handleCommitSubmit}>
           <textarea
             placeholder="Commit message…"
@@ -740,7 +737,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         </form>
       )}
 
-      {showBody && (
+      {!collapsed && (
         <div className="wt-body">
           {worktree.error && (
             <div className="banner banner-error">{worktree.error}</div>

@@ -25,7 +25,6 @@ import {
 export const DEFAULT_UI_PREFS: UiPrefs = {
   diffMode: 'uncommitted',
   diffLayout: 'stacked',
-  viewMode: 'normal',
   followLatest: true,
 };
 
@@ -59,9 +58,6 @@ function parseUiPrefs(rawPrefs: unknown): UiPrefs {
   }
   if (rawPrefs.diffLayout === 'stacked' || rawPrefs.diffLayout === 'split') {
     next.diffLayout = rawPrefs.diffLayout;
-  }
-  if (rawPrefs.viewMode === 'normal' || rawPrefs.viewMode === 'minimal') {
-    next.viewMode = rawPrefs.viewMode;
   }
   if (typeof rawPrefs.followLatest === 'boolean') {
     next.followLatest = rawPrefs.followLatest;
@@ -160,9 +156,6 @@ export function updateUiPrefs(dataDir: string, patch: UiPrefsPatch): UiPrefs {
   }
   if (patch.diffLayout === 'stacked' || patch.diffLayout === 'split') {
     next.diffLayout = patch.diffLayout;
-  }
-  if (patch.viewMode === 'normal' || patch.viewMode === 'minimal') {
-    next.viewMode = patch.viewMode;
   }
   if (typeof patch.followLatest === 'boolean') {
     next.followLatest = patch.followLatest;

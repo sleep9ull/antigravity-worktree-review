@@ -1,6 +1,5 @@
 export type DiffMode = 'uncommitted' | 'branch';
 export type DiffLayout = 'stacked' | 'split';
-export type ViewMode = 'normal' | 'minimal';
 export type WorktreeSource = 'pinned' | 'created' | 'edited' | 'command';
 export type WorktreeVisibilityAction = 'unpin' | 'ignore' | 'unignore';
 export type WorktreeManageAction = 'add' | WorktreeVisibilityAction;
@@ -26,14 +25,12 @@ export type GitActionType =
 export interface UiPrefs {
   diffMode: DiffMode;
   diffLayout: DiffLayout;
-  viewMode: ViewMode;
   followLatest: boolean;
 }
 
 export interface UiPrefsPatch {
   diffMode?: DiffMode;
   diffLayout?: DiffLayout;
-  viewMode?: ViewMode;
   followLatest?: boolean;
 }
 

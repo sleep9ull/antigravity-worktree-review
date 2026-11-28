@@ -113,7 +113,6 @@ export type GitActionType =
 export interface UiPrefs {
   diffMode: 'uncommitted' | 'branch';
   diffLayout: 'stacked' | 'split';
-  viewMode?: 'normal' | 'minimal';
   followLatest: boolean;
 }
 
