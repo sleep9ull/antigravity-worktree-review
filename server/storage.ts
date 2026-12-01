@@ -16,6 +16,7 @@ import {
   isRecord,
   type LsEnv,
   type PluginState,
+  type StopSignal,
   toStringArray,
   type UiPrefs,
   type UiPrefsPatch,
@@ -262,4 +263,90 @@ export function listHookSessionFiles(dataDir: string): HookSessionFile[] {
     // ignore readdir errors
   }
   return out;
+}
+
+interface StopMarkerData {
+  convId: string;
+  ts: string;
+  epochMs: number;
+}
+
+function readStopMarker(filePath: string): StopMarkerData | null {
+  if (!existsSync(filePath)) return null;
+  try {
+    const raw: unknown = JSON.parse(readFileSync(filePath, 'utf8'));
+    if (!isRecord(raw)) return null;
+    const convId = typeof raw.convId === 'string' ? raw.convId : '';
+    const ts = typeof raw.ts === 'string' ? raw.ts : '';
+    const epochMs =
+      typeof raw.epochMs === 'number' && Number.isFinite(raw.epochMs) ? raw.epochMs : 0;
+    return { convId, ts, epochMs };
+  } catch {
+    return null;
+  }
+}
+
+export function readStopSignal(dataDir: string, conversationId?: string): StopSignal {
+  const validConvId =
+    typeof conversationId === 'string' && CONV_ID_RE.test(conversationId.trim())
+      ? conversationId.trim()
+      : '';
+  const convMarker = validConvId
+    ? readStopMarker(join(dataDir, 'hooks', `${validConvId}.stop`))
+    : null;
+  const lastMarker = readStopMarker(join(dataDir, 'last_stop.json'));
+
+  let conversationStopMs = convMarker?.epochMs ?? 0;
+  let conversationStopTs = convMarker?.ts ?? '';
+  if (
+    lastMarker &&
+    validConvId &&
+    lastMarker.convId === validConvId &&
+    lastMarker.epochMs > conversationStopMs
+  ) {
+    conversationStopMs = lastMarker.epochMs;
+    conversationStopTs = lastMarker.ts;
+  }
+
+  return {
+    conversationId: validConvId,
+    conversationStopMs,
+    conversationStopTs,
+    lastStopConvId: lastMarker?.convId ?? '',
+    lastStopMs: lastMarker?.epochMs ?? 0,
+    lastStopTs: lastMarker?.ts ?? '',
+  };
+}
+
+export function recordStopSignal(dataDir: string, conversationId: string): StopSignal {
+  if (!CONV_ID_RE.test(conversationId)) {
+    return readStopSignal(dataDir, conversationId);
+  }
+  const hooksDir = join(dataDir, 'hooks');
+  ensureDir(hooksDir);
+  const prev = readStopSignal(dataDir, conversationId);
+  const epochMs = Math.max(Date.now(), prev.conversationStopMs + 1, prev.lastStopMs + 1);
+  const ts = new Date(epochMs).toISOString();
+  const payload = JSON.stringify({
+    convId: conversationId,
+    ts,
+    epochMs,
+  });
+
+  const convTmp = join(hooksDir, `${conversationId}.stop.${process.pid}.tmp`);
+  writeFileSync(convTmp, payload, { encoding: 'utf8', mode: 0o600 });
+  renameSync(convTmp, join(hooksDir, `${conversationId}.stop`));
+
+  const lastTmp = join(dataDir, `last_stop.${process.pid}.tmp`);
+  writeFileSync(lastTmp, payload, { encoding: 'utf8', mode: 0o600 });
+  renameSync(lastTmp, join(dataDir, 'last_stop.json'));
+
+  return {
+    conversationId,
+    conversationStopMs: epochMs,
+    conversationStopTs: ts,
+    lastStopConvId: conversationId,
+    lastStopMs: epochMs,
+    lastStopTs: ts,
+  };
 }

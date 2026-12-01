@@ -616,6 +616,23 @@ function main(): void {
         workspacePaths: toStringArray(payload.workspacePaths),
       };
       appendFileSync(join(hooksDir, `${convId}.jsonl`), JSON.stringify(entry) + '\n', 'utf8');
+
+      if (entry.event.toLowerCase() === 'stop') {
+        const stopPayload = JSON.stringify({
+          convId,
+          ts: entry.ts,
+          epochMs: Date.now(),
+        });
+        const convStopTmp = join(hooksDir, `${convId}.stop.${process.pid}.tmp`);
+        const convStopTarget = join(hooksDir, `${convId}.stop`);
+        writeFileSync(convStopTmp, stopPayload, { encoding: 'utf8', mode: 0o600 });
+        renameSync(convStopTmp, convStopTarget);
+
+        const lastStopTmp = join(dataDir, `last_stop.${process.pid}.tmp`);
+        const lastStopTarget = join(dataDir, 'last_stop.json');
+        writeFileSync(lastStopTmp, stopPayload, { encoding: 'utf8', mode: 0o600 });
+        renameSync(lastStopTmp, lastStopTarget);
+      }
     }
   } catch {
     // Hooks must never block or fail the agent loop.

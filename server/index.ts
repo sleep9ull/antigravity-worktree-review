@@ -21,6 +21,8 @@ import {
   ensureDir,
   loadState,
   manageWorktreeVisibility,
+  readStopSignal,
+  recordStopSignal,
   updateUiPrefs,
 } from './storage.js';
 import {
@@ -312,6 +314,7 @@ server.registerTool(
     return okResult(formatOverviewText(overview), {
       sessions,
       overview: compactOverview,
+      stopSignal: readStopSignal(dataDir, targetConvId),
     });
   },
 );
@@ -362,6 +365,10 @@ server.registerTool(
       }
       addPinnedWorktree(dataDir, targetConvId, info.worktreePath);
       registered.push(info);
+    }
+
+    if (registered.length > 0) {
+      recordStopSignal(dataDir, targetConvId);
     }
 
     const lines: string[] = [];
@@ -431,7 +438,10 @@ server.registerTool(
       diffMode,
       Boolean(forceRescan),
     );
-    return okResult(formatOverviewText(overview), { overview });
+    return okResult(formatOverviewText(overview), {
+      overview,
+      stopSignal: readStopSignal(dataDir, conversationId),
+    });
   },
 );
 
@@ -610,6 +620,24 @@ server.registerTool(
   async () => {
     const result = await applyPluginUpdate(pluginRoot);
     return okResult(result.message, { result });
+  },
+);
+
+// 12. App-only: read lightweight conversation Stop hook signal for auto-refresh
+server.registerTool(
+  'app_get_stop_signal',
+  {
+    title: 'Get Conversation Stop Signal',
+    description:
+      'Internal app tool to check the latest Stop hook timestamp for auto-refreshing Worktree Review.',
+    inputSchema: {
+      conversationId: z.string().optional(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ conversationId }) => {
+    const signal = readStopSignal(dataDir, conversationId);
+    return okResult('Checked stop signal.', { signal });
   },
 );
 

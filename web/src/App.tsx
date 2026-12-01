@@ -21,6 +21,7 @@ import type {
   ReviewComment,
   SessionItem,
   SessionOverview,
+  StopSignal,
   UiPrefs,
 } from './types';
 
@@ -31,6 +32,7 @@ const TogglePaneResponseSchema = z.looseObject({
 declare const __APP_VERSION__: string;
 
 const UPDATE_CHECK_COOLDOWN_MS = 10 * 60 * 1000;
+const STOP_POLL_INTERVAL_MS = 2500;
 
 function applyThemeContext(ctx: Partial<McpUiHostContext> | undefined) {
   if (!ctx) return;
@@ -136,9 +138,34 @@ export const App: React.FC = () => {
 
   const prefsRef = useRef(prefs);
   prefsRef.current = prefs;
+  const selectedSessionIdRef = useRef(selectedSessionId);
+  selectedSessionIdRef.current = selectedSessionId;
+  const selectedFileRef = useRef(selectedFile);
+  selectedFileRef.current = selectedFile;
+  const loadingRef = useRef(loading);
+  loadingRef.current = loading;
+  const busyActionRef = useRef(busyAction);
+  busyActionRef.current = busyAction;
+  const manualSessionLockRef = useRef(false);
+  const seenConvStopMsRef = useRef<number | null>(null);
+  const seenGlobalStopMsRef = useRef<number | null>(null);
+  const stopPollInFlightRef = useRef(false);
+  const autoRefreshInFlightRef = useRef(false);
+  const stopPollUnsupportedRef = useRef(false);
   const receivedToolResultRef = useRef(false);
   const lastUpdateCheckMsRef = useRef(0);
   const updateCheckInFlightRef = useRef(false);
+
+  const syncStopSignalBaseline = useCallback((signal: StopSignal | undefined) => {
+    if (!signal) return;
+    if (!signal.conversationId || signal.conversationId === selectedSessionIdRef.current) {
+      seenConvStopMsRef.current = Math.max(
+        seenConvStopMsRef.current ?? 0,
+        signal.conversationStopMs,
+      );
+    }
+    seenGlobalStopMsRef.current = Math.max(seenGlobalStopMsRef.current ?? 0, signal.lastStopMs);
+  }, []);
 
   const fetchPrs = useCallback(async (worktrees: SessionOverview['worktrees'], forceRefresh = false) => {
     if (!worktrees || worktrees.length === 0) {
@@ -174,14 +201,17 @@ export const App: React.FC = () => {
       diffMode?: 'uncommitted' | 'branch',
       forceRescan = false,
       refreshPrs = false,
+      silent = false,
     ) => {
       if (!conversationId) {
         setOverview(null);
         setPrs({});
         return;
       }
-      setLoading(true);
-      setBanner(null);
+      if (!silent) {
+        setLoading(true);
+        setBanner(null);
+      }
       try {
         const app = getMcpApp();
         const res = await app.callServerTool({
@@ -193,26 +223,37 @@ export const App: React.FC = () => {
           },
         });
         if (res.isError) {
-          const msg = res.content?.find((c) => c.type === 'text')?.text || 'Failed to inspect session';
-          setBanner({ kind: 'error', text: msg });
+          if (!silent) {
+            const msg = res.content?.find((c) => c.type === 'text')?.text || 'Failed to inspect session';
+            setBanner({ kind: 'error', text: msg });
+          }
           return;
         }
-        const sc = res.structuredContent as { overview?: SessionOverview } | undefined;
+        const sc = res.structuredContent as
+          | { overview?: SessionOverview; stopSignal?: StopSignal }
+          | undefined;
+        if (sc?.stopSignal) {
+          syncStopSignalBaseline(sc.stopSignal);
+        }
         if (sc?.overview) {
           setOverview(sc.overview);
           setPrefs(sc.overview.prefs);
           void fetchPrs(sc.overview.worktrees, refreshPrs);
         }
       } catch (err) {
-        setBanner({
-          kind: 'error',
-          text: err instanceof Error ? err.message : 'Failed to load session overview',
-        });
+        if (!silent) {
+          setBanner({
+            kind: 'error',
+            text: err instanceof Error ? err.message : 'Failed to load session overview',
+          });
+        }
       } finally {
-        setLoading(false);
+        if (!silent) {
+          setLoading(false);
+        }
       }
     },
-    [fetchPrs],
+    [fetchPrs, syncStopSignalBaseline],
   );
 
   const loadSessionsAndInitial = useCallback(async () => {
@@ -231,6 +272,7 @@ export const App: React.FC = () => {
         setSessions(sc.sessions);
         const target = pickDefaultSessionId(sc.sessions);
         if (target) {
+          selectedSessionIdRef.current = target;
           setSelectedSessionId(target);
           await loadSessionOverview(target, sc.prefs?.diffMode, true, false);
         }
@@ -259,19 +301,23 @@ export const App: React.FC = () => {
       if (result.isError) return;
 
       const sc = result.structuredContent as
-        | { sessions?: SessionItem[]; overview?: SessionOverview }
+        | { sessions?: SessionItem[]; overview?: SessionOverview; stopSignal?: StopSignal }
         | undefined;
 
       if (Array.isArray(sc?.sessions)) {
         setSessions(sc.sessions);
       }
       if (sc?.overview) {
-        setOverview(sc.overview);
-        setPrefs(sc.overview.prefs);
         if (sc.overview.conversationId) {
+          selectedSessionIdRef.current = sc.overview.conversationId;
           setSelectedSessionId(sc.overview.conversationId);
         }
+        setOverview(sc.overview);
+        setPrefs(sc.overview.prefs);
         void fetchPrs(sc.overview.worktrees, false);
+      }
+      if (sc?.stopSignal) {
+        syncStopSignalBaseline(sc.stopSignal);
       }
     };
 
@@ -319,15 +365,18 @@ export const App: React.FC = () => {
       app.removeEventListener('toolresult', onToolResult as (p: unknown) => void);
       app.removeEventListener('hostcontextchanged', onHostContextChanged);
     };
-  }, [fetchPrs, loadSessionsAndInitial]);
+  }, [fetchPrs, loadSessionsAndInitial, syncStopSignalBaseline]);
 
   const loadFileDiff = useCallback(
     async (
       target: { worktreePath: string; filePath: string; staged: boolean },
       mode: 'uncommitted' | 'branch',
+      silent = false,
     ) => {
-      setDiffLoading(true);
-      setDiffError(null);
+      if (!silent) {
+        setDiffLoading(true);
+        setDiffError(null);
+      }
       try {
         const app = getMcpApp();
         const res = await app.callServerTool({
@@ -340,24 +389,34 @@ export const App: React.FC = () => {
           },
         });
         if (res.isError) {
-          const msg = res.content?.find((c) => c.type === 'text')?.text || 'Failed to load diff';
-          setDiffError(msg);
-          setFileDiff(null);
+          if (!silent) {
+            const msg = res.content?.find((c) => c.type === 'text')?.text || 'Failed to load diff';
+            setDiffError(msg);
+            setFileDiff(null);
+          }
           return;
         }
         const sc = res.structuredContent as { diff?: FileDiffPayload } | undefined;
+        setDiffError(null);
         setFileDiff(sc?.diff ?? null);
       } catch (err) {
-        setDiffError(err instanceof Error ? err.message : 'Failed to load diff');
-        setFileDiff(null);
+        if (!silent) {
+          setDiffError(err instanceof Error ? err.message : 'Failed to load diff');
+          setFileDiff(null);
+        }
       } finally {
-        setDiffLoading(false);
+        if (!silent) {
+          setDiffLoading(false);
+        }
       }
     },
     [],
   );
 
   const handleSelectSession = async (id: string) => {
+    manualSessionLockRef.current = true;
+    seenConvStopMsRef.current = null;
+    selectedSessionIdRef.current = id;
     setSelectedSessionId(id);
     setSelectedFile(null);
     setFileDiff(null);
@@ -394,6 +453,7 @@ export const App: React.FC = () => {
   };
 
   const handleRefresh = async () => {
+    manualSessionLockRef.current = false;
     const app = getMcpApp();
     setLoading(true);
     void checkForUpdates(true);
@@ -412,6 +472,8 @@ export const App: React.FC = () => {
       }
       const switchedSession = Boolean(target && target !== selectedSessionId);
       if (switchedSession) {
+        seenConvStopMsRef.current = null;
+        selectedSessionIdRef.current = target;
         setSelectedSessionId(target);
         setSelectedFile(null);
         setFileDiff(null);
@@ -616,6 +678,124 @@ export const App: React.FC = () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
   }, [connected, checkForUpdates]);
+
+  const pollStopSignal = useCallback(async () => {
+    if (
+      !connected ||
+      stopPollUnsupportedRef.current ||
+      stopPollInFlightRef.current ||
+      autoRefreshInFlightRef.current ||
+      loadingRef.current ||
+      Boolean(busyActionRef.current) ||
+      document.visibilityState !== 'visible'
+    ) {
+      return;
+    }
+
+    const requestedConvId = selectedSessionIdRef.current;
+    stopPollInFlightRef.current = true;
+    try {
+      const app = getMcpApp();
+      const res = await app.callServerTool({
+        name: 'app_get_stop_signal',
+        arguments: requestedConvId ? { conversationId: requestedConvId } : {},
+      });
+      if (res.isError) {
+        const rawMsg = res.content?.find((c) => c.type === 'text')?.text || '';
+        if (/not found on mcp server/i.test(rawMsg)) {
+          stopPollUnsupportedRef.current = true;
+        }
+        return;
+      }
+
+      const sc = res.structuredContent as { signal?: StopSignal } | undefined;
+      const signal = sc?.signal;
+      if (!signal) return;
+      if (requestedConvId !== selectedSessionIdRef.current) return;
+
+      if (seenConvStopMsRef.current === null) {
+        seenConvStopMsRef.current = signal.conversationStopMs;
+        if (seenGlobalStopMsRef.current === null || signal.lastStopMs > seenGlobalStopMsRef.current) {
+          seenGlobalStopMsRef.current = signal.lastStopMs;
+        }
+        return;
+      }
+
+      const convStopped = Boolean(requestedConvId) && signal.conversationStopMs > seenConvStopMsRef.current;
+      const globalStopped = signal.lastStopMs > (seenGlobalStopMsRef.current ?? 0);
+      if (!convStopped && !globalStopped) return;
+
+      autoRefreshInFlightRef.current = true;
+      seenConvStopMsRef.current = Math.max(seenConvStopMsRef.current, signal.conversationStopMs);
+      seenGlobalStopMsRef.current = Math.max(seenGlobalStopMsRef.current ?? 0, signal.lastStopMs);
+
+      try {
+        if (convStopped) {
+          await loadSessionOverview(requestedConvId, prefsRef.current.diffMode, true, false, true);
+          const currentFile = selectedFileRef.current;
+          if (currentFile && selectedSessionIdRef.current === requestedConvId) {
+            await loadFileDiff(currentFile, prefsRef.current.diffMode, true);
+          }
+          return;
+        }
+
+        if (globalStopped && !manualSessionLockRef.current) {
+          const listRes = await app.callServerTool({
+            name: 'app_list_sessions',
+            arguments: { limit: 60 },
+          });
+          if (listRes.isError) return;
+          const listSc = listRes.structuredContent as { sessions?: SessionItem[] } | undefined;
+          if (!Array.isArray(listSc?.sessions)) return;
+
+          setSessions(listSc.sessions);
+          const activeId = pickDefaultSessionId(listSc.sessions);
+          if (
+            activeId &&
+            activeId !== requestedConvId &&
+            (activeId === signal.lastStopConvId || !requestedConvId)
+          ) {
+            seenConvStopMsRef.current = null;
+            selectedSessionIdRef.current = activeId;
+            setSelectedSessionId(activeId);
+            setSelectedFile(null);
+            setFileDiff(null);
+            await loadSessionOverview(activeId, prefsRef.current.diffMode, true, false, true);
+          } else if (requestedConvId) {
+            await loadSessionOverview(requestedConvId, prefsRef.current.diffMode, true, false, true);
+            const currentFile = selectedFileRef.current;
+            if (currentFile && selectedSessionIdRef.current === requestedConvId) {
+              await loadFileDiff(currentFile, prefsRef.current.diffMode, true);
+            }
+          }
+        }
+      } finally {
+        autoRefreshInFlightRef.current = false;
+      }
+    } catch {
+      // Keep auto-refresh silent across transient host reloads
+    } finally {
+      stopPollInFlightRef.current = false;
+    }
+  }, [connected, loadFileDiff, loadSessionOverview]);
+
+  useEffect(() => {
+    if (!connected) return;
+    void pollStopSignal();
+    const intervalId = setInterval(() => {
+      void pollStopSignal();
+    }, STOP_POLL_INTERVAL_MS);
+    const onVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void pollStopSignal();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => {
+      clearInterval(intervalId);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    };
+  }, [connected, pollStopSignal]);
 
   const formatUpdateToolError = (rawMessage: string, fallback: string): string => {
     const trimmed = rawMessage.trim();
