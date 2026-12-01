@@ -149,6 +149,15 @@ export interface ReviewComment {
   comment: string;
 }
 
+export interface StopSignal {
+  conversationId: string;
+  conversationStopMs: number;
+  conversationStopTs: string;
+  lastStopConvId: string;
+  lastStopMs: number;
+  lastStopTs: string;
+}
+
 export type PluginUpdateStatus = 'up_to_date' | 'update_available' | 'unsupported' | 'error';
 
 export interface PluginUpdateInfo {

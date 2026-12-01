@@ -23,6 +23,7 @@ import {
   type PluginUpdateInfo,
   type SessionItem,
   type SessionOverview,
+  type StopSignal,
   type UiPrefs,
   type WorktreeStatus,
 } from '../server/types.js';
@@ -105,6 +106,14 @@ function getUpdateApplyResult(res: unknown): PluginUpdateApplyResult {
   assert.ok(typeof result.ok === 'boolean', 'result.ok must be a boolean');
   assert.ok(typeof result.updated === 'boolean', 'result.updated must be a boolean');
   return result as unknown as PluginUpdateApplyResult;
+}
+
+function getStopSignal(res: unknown): StopSignal {
+  const signal = getStructuredField(res, 'signal');
+  assert.ok(typeof signal.conversationId === 'string', 'signal.conversationId must be a string');
+  assert.ok(typeof signal.conversationStopMs === 'number', 'signal.conversationStopMs must be a number');
+  assert.ok(typeof signal.lastStopMs === 'number', 'signal.lastStopMs must be a number');
+  return signal as unknown as StopSignal;
 }
 
 function firstText(res: unknown): string {
@@ -461,6 +470,9 @@ async function run(): Promise<void> {
     assert.equal(entrypoints[0].type, 'aux_pane');
     const appOverviewTool = toolsRes.tools.find((t) => t.name === 'app_get_session_overview');
     assert.deepEqual(getNested(appOverviewTool?._meta, 'ui', 'visibility'), ['app']);
+    const stopSignalTool = toolsRes.tools.find((t) => t.name === 'app_get_stop_signal');
+    assert.ok(stopSignalTool, 'app_get_stop_signal missing from tools/list');
+    assert.deepEqual(getNested(stopSignalTool?._meta, 'ui', 'visibility'), ['app']);
     console.log(`[ok] MCP tools/list metadata verified (${toolsRes.tools.length} tools)`);
 
     const resRead = await client.readResource({ uri: 'ui://worktree-review/app.html' });
@@ -816,6 +828,62 @@ async function run(): Promise<void> {
     assert.equal(savedPrefs.diffLayout, 'split');
     assert.equal(savedPrefs.followLatest, false);
     console.log('[ok] Worktree pin/ignore & preference persistence verified');
+
+    // Conversation Stop hook signal & MCP polling endpoint
+    const beforeStopRes = await client.callTool({
+      name: 'app_get_stop_signal',
+      arguments: { conversationId: convId },
+    });
+    const beforeStop = getStopSignal(beforeStopRes);
+    assert.equal(beforeStop.conversationStopMs, 0);
+
+    const stopHookOut = execFileSync('node', [HOOK_SCRIPT], {
+      input: JSON.stringify({
+        conversationId: convId,
+        hookEventName: 'Stop',
+        cwd: repoA,
+        workspacePaths: [repoA],
+      }),
+      encoding: 'utf8',
+      env: { ...process.env, PLUGIN_DATA: dataDir, ANTIGRAVITY_APP_DATA_DIR: appDataDir },
+    });
+    assert.equal(stopHookOut.trim(), '{}');
+    assert.ok(existsSync(join(dataDir, 'hooks', `${convId}.stop`)), 'Per-session .stop marker must exist');
+    assert.ok(existsSync(join(dataDir, 'last_stop.json')), 'Global last_stop.json marker must exist');
+
+    const afterHookStopRes = await client.callTool({
+      name: 'app_get_stop_signal',
+      arguments: { conversationId: convId },
+    });
+    const afterHookStop = getStopSignal(afterHookStopRes);
+    assert.ok(
+      afterHookStop.conversationStopMs > beforeStop.conversationStopMs,
+      'Stop hook must advance conversationStopMs',
+    );
+    assert.equal(afterHookStop.lastStopConvId, convId);
+    assert.ok(afterHookStop.lastStopMs >= afterHookStop.conversationStopMs);
+
+    const ovWithStopRes = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId },
+    });
+    const ovStopSignal = getStructuredField(ovWithStopRes, 'stopSignal');
+    assert.equal(ovStopSignal.conversationStopMs, afterHookStop.conversationStopMs);
+
+    await client.callTool({
+      name: 'register_worktrees',
+      arguments: { conversation_id: convId, paths: [repoBCustomWt] },
+    });
+    const afterRegisterStopRes = await client.callTool({
+      name: 'app_get_stop_signal',
+      arguments: { conversationId: convId },
+    });
+    const afterRegisterStop = getStopSignal(afterRegisterStopRes);
+    assert.ok(
+      afterRegisterStop.conversationStopMs > afterHookStop.conversationStopMs,
+      'register_worktrees must advance conversationStopMs monotonically',
+    );
+    console.log('[ok] Stop hook signal & auto-refresh polling endpoint verified');
 
     // Plugin update checker & self-update (using isolated local bare remote)
     const initialCheckRes = await client.callTool({
