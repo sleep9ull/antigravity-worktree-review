@@ -46,10 +46,10 @@ When working across multiple repos in one conversation—or creating `git worktr
   3. **Agent Collaboration (`rules/AGENTS.md` + `register_worktrees`)**: Automatically instructs agents to register newly created or non-standard Git worktree paths as soon as they are used.
 
 - **Layered Multi-Repo & Worktree Dashboard**
-  - Auto-selects the latest active session and groups sessions by project (`●` indicates actively running sessions), silently refreshes when a conversation turn stops, and provides a **`Refresh`** button to rescan status, PRs, and active session alignment.
+  - Auto-follows the active session when you switch conversations, groups sessions by project (`●` indicates actively running sessions), silently refreshes when a conversation turn stops, and provides a **`Refresh`** button to rescan status, PRs, and active session alignment.
   - **Compact Collapsed Rows by Default**: Shows repo name, `worktree` / `main repo` badge, compact color-coded GitHub PR pill (`#143` for Open / Merged / Closed / Draft), and non-zero `+added -deleted` stats—click any row or **`Expand All` / `Collapse All`** in the header to inspect details.
   - **Clean Expanded Layout**: Displays `~`-abbreviated click-to-copy full worktree paths, branch status (`↑ahead ↓behind`), PR status with CI check counts and review decisions (click to open on GitHub), conflict alerts, and direct **`Pull` / `Actions ▾`** controls.
-  - **Diff Mode Switcher**: Use the top-right hamburger menu to switch between **`Uncommitted`** (working tree vs. `HEAD`, showing a `staged (N)` group when staged changes exist) and **`Branch`** (working tree vs. `merge-base` of the base branch).
+  - **Diff Mode Switcher & Base Branch Picker**: Use the top-right hamburger menu to switch between **`Uncommitted`** (working tree vs. `HEAD`, showing a `staged (N)` group when staged changes exist) and **`Branch`** (working tree vs. `merge-base` of the base branch); click any card's **`vs <branch> ▾`** badge to search and align that worktree against a custom remote or local base branch (e.g. `origin/feat/3.1.0`), persisted per worktree for Branch diff, `Pull`, and `Merge`.
   - **Antigravity-Style File-Type Icons**: Recognizes file types (TypeScript, React, JavaScript, Markdown, Go, Python, Rust, Protobuf/IDL, JSON, Shell, SQL, Docker, Git, config, images, etc.) cleanly without noisy status letter tags.
 
 - **Interactive Git Workflows & 2-Tier Diff Viewer**
@@ -59,7 +59,7 @@ When working across multiple repos in one conversation—or creating `git worktr
 
 - **Silent Self-Update Checker (Release-Based)**
   - Automatically checks GitHub release tags (`vX.Y.Z`) in the background when opening the panel, returning to the tab, or clicking **`Refresh`**.
-  - A subtle bottom-left capsule displays **`v0.1.2 · up to date`** normally and switches to a clickable **`↑ update vX.Y.Z`** pill whenever a newer release tag is published (fast-forwards to the release tag + automatic rebuild).
+  - A subtle bottom-left capsule displays **`v0.1.3 · up to date`** normally and switches to a clickable **`↑ update vX.Y.Z`** pill whenever a newer release tag is published (fast-forwards to the release tag + automatic rebuild).
 
 ---
 
