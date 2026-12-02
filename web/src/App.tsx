@@ -23,6 +23,7 @@ import type {
   SessionOverview,
   StopSignal,
   UiPrefs,
+  WorktreeBranchList,
 } from './types';
 
 const TogglePaneResponseSchema = z.looseObject({
@@ -32,7 +33,7 @@ const TogglePaneResponseSchema = z.looseObject({
 declare const __APP_VERSION__: string;
 
 const UPDATE_CHECK_COOLDOWN_MS = 10 * 60 * 1000;
-const STOP_POLL_INTERVAL_MS = 2500;
+const STOP_POLL_INTERVAL_MS = 1500;
 
 function applyThemeContext(ctx: Partial<McpUiHostContext> | undefined) {
   if (!ctx) return;
@@ -50,6 +51,17 @@ function compareAnnotationMtimeNs(aNs?: string, bNs?: string): number {
   if (a.length !== b.length) return a.length > b.length ? 1 : -1;
   if (a === b) return 0;
   return a > b ? 1 : -1;
+}
+
+function isNewerViewedSignal(
+  nextMs: number,
+  nextMtimeNs: string,
+  prevMs: number,
+  prevMtimeNs: string,
+): boolean {
+  if (nextMs <= 0) return false;
+  if (nextMs !== prevMs) return nextMs > prevMs;
+  return compareAnnotationMtimeNs(nextMtimeNs, prevMtimeNs) > 0;
 }
 
 function pickDefaultSessionId(sessions: SessionItem[]): string {
@@ -149,6 +161,10 @@ export const App: React.FC = () => {
   const manualSessionLockRef = useRef(false);
   const seenConvStopMsRef = useRef<number | null>(null);
   const seenGlobalStopMsRef = useRef<number | null>(null);
+  const seenViewedConvIdRef = useRef<string>('');
+  const seenViewedMsRef = useRef<number>(0);
+  const seenViewedMtimeNsRef = useRef<string>('0');
+  const lastResolvedViewedKeyRef = useRef<string>('');
   const stopPollInFlightRef = useRef(false);
   const autoRefreshInFlightRef = useRef(false);
   const stopPollUnsupportedRef = useRef(false);
@@ -165,6 +181,22 @@ export const App: React.FC = () => {
       );
     }
     seenGlobalStopMsRef.current = Math.max(seenGlobalStopMsRef.current ?? 0, signal.lastStopMs);
+    if (
+      signal.activeViewedConvId &&
+      isNewerViewedSignal(
+        signal.activeViewedMs,
+        signal.activeViewedMtimeNs,
+        seenViewedMsRef.current,
+        seenViewedMtimeNsRef.current,
+      )
+    ) {
+      seenViewedConvIdRef.current = signal.activeViewedConvId;
+      seenViewedMsRef.current = signal.activeViewedMs;
+      seenViewedMtimeNsRef.current = signal.activeViewedMtimeNs;
+      if (signal.activeViewedConvId === selectedSessionIdRef.current) {
+        lastResolvedViewedKeyRef.current = `${signal.activeViewedConvId}:${signal.activeViewedMs}:${signal.activeViewedMtimeNs}`;
+      }
+    }
   }, []);
 
   const fetchPrs = useCallback(async (worktrees: SessionOverview['worktrees'], forceRefresh = false) => {
@@ -596,6 +628,56 @@ export const App: React.FC = () => {
     }
   };
 
+  const handleListBranches = useCallback(async (worktreePath: string): Promise<WorktreeBranchList | null> => {
+    try {
+      const res = await getMcpApp().callServerTool({
+        name: 'app_list_branches',
+        arguments: { worktreePath },
+      });
+      if (res.isError) return null;
+      const sc = res.structuredContent as { branchList?: WorktreeBranchList } | undefined;
+      return sc?.branchList ?? null;
+    } catch {
+      return null;
+    }
+  }, []);
+
+  const handleSelectBaseBranch = useCallback(
+    async (worktreePath: string, baseBranch: string | null) => {
+      setBanner(null);
+      try {
+        const res = await getMcpApp().callServerTool({
+          name: 'app_set_base_branch',
+          arguments: { worktreePath, baseBranch },
+        });
+        if (res.isError) {
+          const msg =
+            res.content?.find((c) => c.type === 'text')?.text || 'Failed to update base branch';
+          setBanner({ kind: 'error', text: msg });
+          return;
+        }
+        const convId = selectedSessionIdRef.current;
+        if (convId) {
+          await loadSessionOverview(convId, prefsRef.current.diffMode, false, false);
+        }
+        const currentFile = selectedFileRef.current;
+        if (
+          currentFile &&
+          currentFile.worktreePath === worktreePath &&
+          prefsRef.current.diffMode === 'branch'
+        ) {
+          await loadFileDiff(currentFile, 'branch');
+        }
+      } catch (err) {
+        setBanner({
+          kind: 'error',
+          text: err instanceof Error ? err.message : 'Failed to update base branch',
+        });
+      }
+    },
+    [loadFileDiff, loadSessionOverview],
+  );
+
   const handleAddComment = (entry: Omit<ReviewComment, 'id'>) => {
     const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
     setComments((prev) => [...prev, { ...entry, id }]);
@@ -713,23 +795,81 @@ export const App: React.FC = () => {
       if (!signal) return;
       if (requestedConvId !== selectedSessionIdRef.current) return;
 
+      const viewedKey = signal.activeViewedConvId
+        ? `${signal.activeViewedConvId}:${signal.activeViewedMs}:${signal.activeViewedMtimeNs}`
+        : '';
+      const viewedStrictlyNewer =
+        Boolean(signal.activeViewedConvId) &&
+        isNewerViewedSignal(
+          signal.activeViewedMs,
+          signal.activeViewedMtimeNs,
+          seenViewedMsRef.current,
+          seenViewedMtimeNsRef.current,
+        );
+      const switchedToDifferentViewedConv =
+        viewedStrictlyNewer &&
+        Boolean(seenViewedConvIdRef.current) &&
+        signal.activeViewedConvId !== seenViewedConvIdRef.current;
+      const shouldSyncActiveViewed =
+        Boolean(signal.activeViewedConvId) &&
+        signal.activeViewedConvId !== requestedConvId &&
+        viewedKey !== lastResolvedViewedKeyRef.current &&
+        (!manualSessionLockRef.current || switchedToDifferentViewedConv);
+
+      if (viewedStrictlyNewer) {
+        seenViewedConvIdRef.current = signal.activeViewedConvId;
+        seenViewedMsRef.current = signal.activeViewedMs;
+        seenViewedMtimeNsRef.current = signal.activeViewedMtimeNs;
+      }
+
       if (seenConvStopMsRef.current === null) {
         seenConvStopMsRef.current = signal.conversationStopMs;
         if (seenGlobalStopMsRef.current === null || signal.lastStopMs > seenGlobalStopMsRef.current) {
           seenGlobalStopMsRef.current = signal.lastStopMs;
         }
-        return;
+        if (!shouldSyncActiveViewed) {
+          return;
+        }
       }
 
-      const convStopped = Boolean(requestedConvId) && signal.conversationStopMs > seenConvStopMsRef.current;
+      const convStopped =
+        Boolean(requestedConvId) &&
+        seenConvStopMsRef.current !== null &&
+        signal.conversationStopMs > seenConvStopMsRef.current;
       const globalStopped = signal.lastStopMs > (seenGlobalStopMsRef.current ?? 0);
-      if (!convStopped && !globalStopped) return;
+      if (!shouldSyncActiveViewed && !convStopped && !globalStopped) return;
 
       autoRefreshInFlightRef.current = true;
-      seenConvStopMsRef.current = Math.max(seenConvStopMsRef.current, signal.conversationStopMs);
+      seenConvStopMsRef.current = Math.max(seenConvStopMsRef.current ?? 0, signal.conversationStopMs);
       seenGlobalStopMsRef.current = Math.max(seenGlobalStopMsRef.current ?? 0, signal.lastStopMs);
 
       try {
+        if (shouldSyncActiveViewed) {
+          lastResolvedViewedKeyRef.current = viewedKey;
+          if (switchedToDifferentViewedConv) {
+            manualSessionLockRef.current = false;
+          }
+          const listRes = await app.callServerTool({
+            name: 'app_list_sessions',
+            arguments: { limit: 60 },
+          });
+          if (listRes.isError) return;
+          const listSc = listRes.structuredContent as { sessions?: SessionItem[] } | undefined;
+          if (!Array.isArray(listSc?.sessions)) return;
+
+          setSessions(listSc.sessions);
+          const activeId = pickDefaultSessionId(listSc.sessions);
+          if (activeId && activeId !== requestedConvId) {
+            seenConvStopMsRef.current = null;
+            selectedSessionIdRef.current = activeId;
+            setSelectedSessionId(activeId);
+            setSelectedFile(null);
+            setFileDiff(null);
+            await loadSessionOverview(activeId, prefsRef.current.diffMode, true, false, true);
+          }
+          return;
+        }
+
         if (convStopped) {
           await loadSessionOverview(requestedConvId, prefsRef.current.diffMode, true, false, true);
           const currentFile = selectedFileRef.current;
@@ -750,11 +890,7 @@ export const App: React.FC = () => {
 
           setSessions(listSc.sessions);
           const activeId = pickDefaultSessionId(listSc.sessions);
-          if (
-            activeId &&
-            activeId !== requestedConvId &&
-            (activeId === signal.lastStopConvId || !requestedConvId)
-          ) {
+          if (activeId && activeId !== requestedConvId) {
             seenConvStopMsRef.current = null;
             selectedSessionIdRef.current = activeId;
             setSelectedSessionId(activeId);
@@ -790,10 +926,15 @@ export const App: React.FC = () => {
         void pollStopSignal();
       }
     };
+    const onFocus = () => {
+      void pollStopSignal();
+    };
     document.addEventListener('visibilitychange', onVisibilityChange);
+    window.addEventListener('focus', onFocus);
     return () => {
       clearInterval(intervalId);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('focus', onFocus);
     };
   }, [connected, pollStopSignal]);
 
@@ -960,6 +1101,8 @@ export const App: React.FC = () => {
                 onOpenLink={(url) => void handleOpenLink(url)}
                 onToggleCollapsed={() => handleToggleCard(wt.worktreePath)}
                 onGitAction={handleGitAction}
+                onListBranches={handleListBranches}
+                onSelectBaseBranch={handleSelectBaseBranch}
               />
             ))}
           </div>

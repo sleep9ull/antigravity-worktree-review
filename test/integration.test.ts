@@ -25,6 +25,7 @@ import {
   type SessionOverview,
   type StopSignal,
   type UiPrefs,
+  type WorktreeBranchList,
   type WorktreeStatus,
 } from '../server/types.js';
 
@@ -113,7 +114,16 @@ function getStopSignal(res: unknown): StopSignal {
   assert.ok(typeof signal.conversationId === 'string', 'signal.conversationId must be a string');
   assert.ok(typeof signal.conversationStopMs === 'number', 'signal.conversationStopMs must be a number');
   assert.ok(typeof signal.lastStopMs === 'number', 'signal.lastStopMs must be a number');
+  assert.ok(typeof signal.activeViewedConvId === 'string', 'signal.activeViewedConvId must be a string');
+  assert.ok(typeof signal.activeViewedMs === 'number', 'signal.activeViewedMs must be a number');
   return signal as unknown as StopSignal;
+}
+
+function getBranchList(res: unknown): WorktreeBranchList {
+  const list = getStructuredField(res, 'branchList');
+  assert.ok(typeof list.worktreePath === 'string', 'branchList.worktreePath must be a string');
+  assert.ok(Array.isArray(list.branches), 'branchList.branches must be an array');
+  return list as unknown as WorktreeBranchList;
 }
 
 function firstText(res: unknown): string {
@@ -473,6 +483,12 @@ async function run(): Promise<void> {
     const stopSignalTool = toolsRes.tools.find((t) => t.name === 'app_get_stop_signal');
     assert.ok(stopSignalTool, 'app_get_stop_signal missing from tools/list');
     assert.deepEqual(getNested(stopSignalTool?._meta, 'ui', 'visibility'), ['app']);
+    const listBranchesTool = toolsRes.tools.find((t) => t.name === 'app_list_branches');
+    assert.ok(listBranchesTool, 'app_list_branches missing from tools/list');
+    assert.deepEqual(getNested(listBranchesTool?._meta, 'ui', 'visibility'), ['app']);
+    const setBaseTool = toolsRes.tools.find((t) => t.name === 'app_set_base_branch');
+    assert.ok(setBaseTool, 'app_set_base_branch missing from tools/list');
+    assert.deepEqual(getNested(setBaseTool?._meta, 'ui', 'visibility'), ['app']);
     console.log(`[ok] MCP tools/list metadata verified (${toolsRes.tools.length} tools)`);
 
     const resRead = await client.readResource({ uri: 'ui://worktree-review/app.html' });
@@ -799,6 +815,74 @@ async function run(): Promise<void> {
     );
     console.log('[ok] Git actions (pull_base one-way + conflict surfacing + merge_abort) verified');
 
+    // Per-worktree base branch listing, selection, and branch diff alignment
+    git(repoBMain, ['checkout', '-b', 'feat/3.1.0']);
+    writeFileSync(join(repoBMain, 'feat-310.txt'), 'feature 3.1.0\n');
+    git(repoBMain, ['add', 'feat-310.txt']);
+    git(repoBMain, ['commit', '-m', 'add feat 3.1.0 commit']);
+    git(repoBMain, ['push', 'origin', 'feat/3.1.0']);
+    git(repoBMain, ['checkout', 'main']);
+
+    const fetchRes = await client.callTool({
+      name: 'app_git_action',
+      arguments: { worktreePath: repoBCustomWt, action: 'fetch' },
+    });
+    assert.ok(!isToolError(fetchRes), `fetch before branch list failed: ${firstText(fetchRes)}`);
+
+    const branchesRes = await client.callTool({
+      name: 'app_list_branches',
+      arguments: { worktreePath: repoBCustomWt },
+    });
+    const branchList = getBranchList(branchesRes);
+    assert.equal(branchList.defaultBase, 'origin/main');
+    assert.equal(branchList.currentBase, null);
+    assert.ok(
+      branchList.branches.includes('origin/feat/3.1.0'),
+      'app_list_branches must list origin/feat/3.1.0',
+    );
+
+    const invalidBaseRes = await client.callTool({
+      name: 'app_set_base_branch',
+      arguments: { worktreePath: repoBCustomWt, baseBranch: 'origin/does-not-exist' },
+    });
+    assert.equal(isToolError(invalidBaseRes), true, 'Invalid base branch ref must fail');
+
+    const setBaseRes = await client.callTool({
+      name: 'app_set_base_branch',
+      arguments: { worktreePath: repoBCustomWt, baseBranch: 'origin/feat/3.1.0' },
+    });
+    assert.ok(!isToolError(setBaseRes), `set base branch failed: ${firstText(setBaseRes)}`);
+
+    const customBaseOv = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'branch' },
+    });
+    const customBaseWtB = requireWt(getOverview(customBaseOv).worktrees, repoBCustomWt);
+    assert.equal(customBaseWtB.baseBranch, 'origin/feat/3.1.0');
+    assert.equal(
+      customBaseWtB.behindBase,
+      2,
+      'behindBase must reflect commits behind selected origin/feat/3.1.0',
+    );
+    assert.ok(
+      !customBaseWtB.files.some((f) => f.path === 'feat-310.txt'),
+      'Branch diff against origin/feat/3.1.0 must compare against merge-base',
+    );
+
+    const resetBaseRes = await client.callTool({
+      name: 'app_set_base_branch',
+      arguments: { worktreePath: repoBCustomWt, baseBranch: null },
+    });
+    assert.ok(!isToolError(resetBaseRes), `reset base branch failed: ${firstText(resetBaseRes)}`);
+
+    const resetBaseOv = await client.callTool({
+      name: 'app_get_session_overview',
+      arguments: { conversationId: convId, diffMode: 'branch' },
+    });
+    const resetBaseWtB = requireWt(getOverview(resetBaseOv).worktrees, repoBCustomWt);
+    assert.equal(resetBaseWtB.baseBranch, 'origin/main');
+    console.log('[ok] Per-worktree base branch listing, selection, and branch diff alignment verified');
+
     // Ignore / pin / prefs management
     await client.callTool({
       name: 'app_manage_worktree',
@@ -862,6 +946,8 @@ async function run(): Promise<void> {
     );
     assert.equal(afterHookStop.lastStopConvId, convId);
     assert.ok(afterHookStop.lastStopMs >= afterHookStop.conversationStopMs);
+    assert.equal(afterHookStop.activeViewedConvId, convId);
+    assert.ok(afterHookStop.activeViewedMs > 0);
 
     const ovWithStopRes = await client.callTool({
       name: 'app_get_session_overview',
@@ -869,6 +955,23 @@ async function run(): Promise<void> {
     });
     const ovStopSignal = getStructuredField(ovWithStopRes, 'stopSignal');
     assert.equal(ovStopSignal.conversationStopMs, afterHookStop.conversationStopMs);
+    assert.equal(ovStopSignal.activeViewedConvId, convId);
+
+    // Switching viewed conversation in Antigravity (annotation last_user_view_time updates without Stop)
+    writeFileSync(
+      otherAnnPath,
+      'title:"Background Running Session"  last_user_view_time:{seconds:1795823005  nanos:500000000}  plan_execute:true',
+    );
+    const afterSwitchViewRes = await client.callTool({
+      name: 'app_get_stop_signal',
+      arguments: { conversationId: convId },
+    });
+    const afterSwitchView = getStopSignal(afterSwitchViewRes);
+    assert.equal(afterSwitchView.activeViewedConvId, convOtherRunning);
+    assert.ok(
+      afterSwitchView.activeViewedMs > afterHookStop.activeViewedMs,
+      'app_get_stop_signal must detect newly viewed conversation',
+    );
 
     await client.callTool({
       name: 'register_worktrees',
