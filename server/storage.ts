@@ -10,6 +10,7 @@ import {
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
+  type ActiveViewedSession,
   getErrorMessage,
   type HookEventRecord,
   type HookSessionFile,
@@ -51,6 +52,17 @@ function parsePathMap(rawMap: unknown): Record<string, string[]> {
   return result;
 }
 
+function parseStringMap(rawMap: unknown): Record<string, string> {
+  if (!isRecord(rawMap)) return {};
+  const result: Record<string, string> = {};
+  for (const [key, value] of Object.entries(rawMap)) {
+    if (typeof value === 'string' && value.trim()) {
+      result[key] = value.trim();
+    }
+  }
+  return result;
+}
+
 function parseUiPrefs(rawPrefs: unknown): UiPrefs {
   const next: UiPrefs = { ...DEFAULT_UI_PREFS };
   if (!isRecord(rawPrefs)) return next;
@@ -71,6 +83,7 @@ export function loadState(dataDir: string): PluginState {
   const empty: PluginState = {
     pinnedWorktrees: {},
     ignoredWorktrees: {},
+    baseBranches: {},
     uiPrefs: { ...DEFAULT_UI_PREFS },
   };
   try {
@@ -80,6 +93,7 @@ export function loadState(dataDir: string): PluginState {
     return {
       pinnedWorktrees: parsePathMap(raw.pinnedWorktrees),
       ignoredWorktrees: parsePathMap(raw.ignoredWorktrees),
+      baseBranches: parseStringMap(raw.baseBranches),
       uiPrefs: parseUiPrefs(raw.uiPrefs),
     };
   } catch (err: unknown) {
@@ -164,6 +178,24 @@ export function updateUiPrefs(dataDir: string, patch: UiPrefsPatch): UiPrefs {
   state.uiPrefs = next;
   saveState(dataDir, state);
   return next;
+}
+
+export function setWorktreeBaseBranch(
+  dataDir: string,
+  worktreePath: string,
+  baseBranch: string | null,
+): PluginState {
+  const state = loadState(dataDir);
+  const nextBaseBranches = { ...state.baseBranches };
+  const trimmed = typeof baseBranch === 'string' ? baseBranch.trim() : '';
+  if (trimmed) {
+    nextBaseBranches[worktreePath] = trimmed;
+  } else {
+    delete nextBaseBranches[worktreePath];
+  }
+  state.baseBranches = nextBaseBranches;
+  saveState(dataDir, state);
+  return state;
 }
 
 export function readLsEnv(dataDir: string): LsEnv | null {
@@ -286,7 +318,11 @@ function readStopMarker(filePath: string): StopMarkerData | null {
   }
 }
 
-export function readStopSignal(dataDir: string, conversationId?: string): StopSignal {
+export function readStopSignal(
+  dataDir: string,
+  conversationId?: string,
+  activeViewed?: ActiveViewedSession,
+): StopSignal {
   const validConvId =
     typeof conversationId === 'string' && CONV_ID_RE.test(conversationId.trim())
       ? conversationId.trim()
@@ -315,6 +351,9 @@ export function readStopSignal(dataDir: string, conversationId?: string): StopSi
     lastStopConvId: lastMarker?.convId ?? '',
     lastStopMs: lastMarker?.epochMs ?? 0,
     lastStopTs: lastMarker?.ts ?? '',
+    activeViewedConvId: activeViewed?.conversationId ?? '',
+    activeViewedMs: activeViewed?.lastViewedMs ?? 0,
+    activeViewedMtimeNs: activeViewed?.annotationMtimeNs ?? '0',
   };
 }
 
@@ -348,5 +387,8 @@ export function recordStopSignal(dataDir: string, conversationId: string): StopS
     lastStopConvId: conversationId,
     lastStopMs: epochMs,
     lastStopTs: ts,
+    activeViewedConvId: '',
+    activeViewedMs: 0,
+    activeViewedMtimeNs: '0',
   };
 }

@@ -37,6 +37,7 @@ export interface UiPrefsPatch {
 export interface PluginState {
   pinnedWorktrees: Record<string, string[]>;
   ignoredWorktrees: Record<string, string[]>;
+  baseBranches: Record<string, string>;
   uiPrefs: UiPrefs;
 }
 
@@ -112,6 +113,7 @@ export interface FileEntry {
 export interface WorktreeStatusMeta {
   sources?: WorktreeSource[];
   touchedFiles?: string[];
+  preferredBaseBranch?: string;
 }
 
 export interface WorktreeStatus {
@@ -146,6 +148,7 @@ export interface FileDiffParams {
   filePath: string;
   mode?: DiffMode;
   staged?: boolean;
+  preferredBaseBranch?: string;
 }
 
 export interface FileDiffPayload {
@@ -163,11 +166,19 @@ export interface GitActionParams {
   message?: string;
   includeUnstaged?: boolean;
   amend?: boolean;
+  preferredBaseBranch?: string;
 }
 
 export interface GitActionResult {
   ok: boolean;
   message: string;
+}
+
+export interface WorktreeBranchList {
+  worktreePath: string;
+  branches: string[];
+  defaultBase: string | null;
+  currentBase: string | null;
 }
 
 export interface PrChecksSummary {
@@ -247,6 +258,12 @@ export interface SessionOverview {
   prefs: UiPrefs;
 }
 
+export interface ActiveViewedSession {
+  conversationId: string;
+  lastViewedMs: number;
+  annotationMtimeNs: string;
+}
+
 export interface StopSignal {
   conversationId: string;
   conversationStopMs: number;
@@ -254,6 +271,9 @@ export interface StopSignal {
   lastStopConvId: string;
   lastStopMs: number;
   lastStopTs: string;
+  activeViewedConvId: string;
+  activeViewedMs: number;
+  activeViewedMtimeNs: string;
 }
 
 export type PluginUpdateStatus = 'up_to_date' | 'update_available' | 'unsupported' | 'error';

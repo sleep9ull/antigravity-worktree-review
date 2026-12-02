@@ -1,5 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import type { FileEntry, GitActionType, PrLookupResult, WorktreeStatus } from '../types';
+import type {
+  FileEntry,
+  GitActionType,
+  PrLookupResult,
+  WorktreeBranchList,
+  WorktreeStatus,
+} from '../types';
 import { FileTypeIcon } from './FileTypeIcon';
 
 const DEFAULT_VISIBLE_FILES = 7;
@@ -27,6 +33,22 @@ interface WorktreeCardProps {
     includeUnstaged?: boolean;
     amend?: boolean;
   }) => Promise<boolean>;
+  onListBranches: (worktreePath: string) => Promise<WorktreeBranchList | null>;
+  onSelectBaseBranch: (worktreePath: string, baseBranch: string | null) => Promise<void>;
+}
+
+function computeMenuAlign(wrapEl: HTMLDivElement | null, minMenuWidth: number): 'left' | 'right' {
+  if (!wrapEl) return 'left';
+  const btnRect = wrapEl.getBoundingClientRect();
+  const cardRect = wrapEl.closest('.wt-card')?.getBoundingClientRect();
+  if (
+    cardRect &&
+    cardRect.right - btnRect.left < minMenuWidth &&
+    btnRect.right - cardRect.left >= minMenuWidth
+  ) {
+    return 'right';
+  }
+  return 'left';
 }
 
 function getPrStateClass(pr: NonNullable<PrLookupResult['pr']>): string {
@@ -176,11 +198,20 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
   onOpenLink,
   onToggleCollapsed,
   onGitAction,
+  onListBranches,
+  onSelectBaseBranch,
 }) => {
   const [showCommit, setShowCommit] = useState(false);
   const [showActionsMenu, setShowActionsMenu] = useState(false);
   const [menuAlign, setMenuAlign] = useState<'left' | 'right'>('left');
   const actionsMenuRef = useRef<HTMLDivElement | null>(null);
+  const [showBaseMenu, setShowBaseMenu] = useState(false);
+  const [baseMenuAlign, setBaseMenuAlign] = useState<'left' | 'right'>('left');
+  const baseMenuRef = useRef<HTMLDivElement | null>(null);
+  const baseFilterInputRef = useRef<HTMLInputElement | null>(null);
+  const [branchList, setBranchList] = useState<WorktreeBranchList | null>(null);
+  const [branchesLoading, setBranchesLoading] = useState(false);
+  const [branchFilter, setBranchFilter] = useState('');
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [commitMsg, setCommitMsg] = useState('');
   const [includeUnstaged, setIncludeUnstaged] = useState(worktree.stagedCount === 0);
@@ -199,6 +230,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     if (collapsed) {
       setShowCommit(false);
       setShowActionsMenu(false);
+      setShowBaseMenu(false);
     }
   }, [collapsed]);
 
@@ -208,18 +240,24 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
     setShowAllBranch(false);
     setStagedCollapsed(false);
     setShowActionsMenu(false);
+    setShowBaseMenu(false);
   }, [worktree.worktreePath, diffMode]);
 
   useEffect(() => {
-    if (!showActionsMenu) return;
+    if (!showActionsMenu && !showBaseMenu) return;
     const handlePointerDown = (e: MouseEvent) => {
-      if (actionsMenuRef.current && !actionsMenuRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (showActionsMenu && actionsMenuRef.current && !actionsMenuRef.current.contains(target)) {
         setShowActionsMenu(false);
+      }
+      if (showBaseMenu && baseMenuRef.current && !baseMenuRef.current.contains(target)) {
+        setShowBaseMenu(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setShowActionsMenu(false);
+        setShowBaseMenu(false);
       }
     };
     document.addEventListener('mousedown', handlePointerDown);
@@ -228,7 +266,7 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
       document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [showActionsMenu]);
+  }, [showActionsMenu, showBaseMenu]);
 
   const isBusy = busyAction !== null && busyAction.startsWith(`${worktree.worktreePath}::`);
 
@@ -252,18 +290,40 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
         : 'Push';
 
   const handleToggleActionsMenu = () => {
-    if (!showActionsMenu && actionsMenuRef.current) {
-      const btnRect = actionsMenuRef.current.getBoundingClientRect();
-      const cardEl = actionsMenuRef.current.closest('.wt-card');
-      const cardRect = cardEl?.getBoundingClientRect();
-      if (cardRect && cardRect.right - btnRect.left < 185 && btnRect.right - cardRect.left >= 185) {
-        setMenuAlign('right');
-      } else {
-        setMenuAlign('left');
-      }
+    if (!showActionsMenu) {
+      setShowBaseMenu(false);
+      setMenuAlign(computeMenuAlign(actionsMenuRef.current, 185));
     }
     setShowActionsMenu((v) => !v);
   };
+
+  const handleToggleBaseMenu = async () => {
+    if (showBaseMenu) {
+      setShowBaseMenu(false);
+      return;
+    }
+    setShowActionsMenu(false);
+    setBaseMenuAlign(computeMenuAlign(baseMenuRef.current, 230));
+    setBranchFilter('');
+    setShowBaseMenu(true);
+    setBranchesLoading(true);
+    setTimeout(() => baseFilterInputRef.current?.focus(), 0);
+    try {
+      const fetched = await onListBranches(worktree.worktreePath);
+      if (fetched) {
+        setBranchList(fetched);
+      }
+    } finally {
+      setBranchesLoading(false);
+    }
+  };
+
+  const normalizedBranchFilter = branchFilter.trim().toLowerCase();
+  const filteredBranches = (branchList?.branches ?? []).filter((branch) =>
+    normalizedBranchFilter ? branch.toLowerCase().includes(normalizedBranchFilter) : true,
+  );
+  const activeBaseBranch =
+    worktree.baseBranch || branchList?.currentBase || branchList?.defaultBase || null;
 
   const triggerMenuAction = (action: GitActionType) => {
     setShowActionsMenu(false);
@@ -512,11 +572,92 @@ export const WorktreeCard: React.FC<WorktreeCardProps> = ({
                   </span>
                 )}
 
-              {diffMode === 'branch' && worktree.baseBranch && !worktree.branchFallback && (
-                <span className="badge badge-src" title={`Comparing working tree against merge-base of ${worktree.baseBranch}`}>
-                  vs {worktree.baseBranch}
-                </span>
-              )}
+              {diffMode === 'branch' &&
+                worktree.exists &&
+                (worktree.baseBranch || worktree.branchFallback) && (
+                  <div className="base-branch-wrap" ref={baseMenuRef}>
+                    <button
+                      type="button"
+                      className={`badge badge-src base-branch-btn ${showBaseMenu ? 'is-open' : ''}`}
+                      disabled={isBusy}
+                      aria-haspopup="listbox"
+                      aria-expanded={showBaseMenu}
+                      onClick={() => void handleToggleBaseMenu()}
+                      title={`Comparing against merge-base of ${worktree.baseBranch || 'default'} — click to change base branch`}
+                    >
+                      <span>vs {worktree.baseBranch || 'base'}</span>
+                      <span className="base-branch-caret" aria-hidden="true">
+                        ▾
+                      </span>
+                    </button>
+
+                    {showBaseMenu && (
+                      <div
+                        className={`actions-menu base-branch-menu ${baseMenuAlign === 'right' ? 'actions-menu-right' : ''}`}
+                        role="listbox"
+                        aria-label="Select base branch"
+                      >
+                        <input
+                          ref={baseFilterInputRef}
+                          type="text"
+                          className="base-branch-filter"
+                          placeholder="Filter branches…"
+                          value={branchFilter}
+                          onChange={(e) => setBranchFilter(e.target.value)}
+                        />
+                        {branchesLoading ? (
+                          <div className="base-branch-empty">Loading branches…</div>
+                        ) : (
+                          <div className="base-branch-list">
+                            {branchList?.currentBase && !normalizedBranchFilter && (
+                              <button
+                                type="button"
+                                className="actions-menu-item base-branch-option base-branch-reset"
+                                onClick={() => {
+                                  setShowBaseMenu(false);
+                                  void onSelectBaseBranch(worktree.worktreePath, null);
+                                }}
+                              >
+                                <span className="header-menu-check" />
+                                <span className="base-branch-option-name">
+                                  Reset to default ({branchList.defaultBase || 'auto'})
+                                </span>
+                              </button>
+                            )}
+                            {filteredBranches.length === 0 ? (
+                              <div className="base-branch-empty">No matching branches</div>
+                            ) : (
+                              filteredBranches.map((branch) => {
+                                const isActive = branch === activeBaseBranch;
+                                const isDefault = branch === branchList?.defaultBase;
+                                return (
+                                  <button
+                                    key={branch}
+                                    type="button"
+                                    role="option"
+                                    aria-selected={isActive}
+                                    className="actions-menu-item base-branch-option"
+                                    title={branch}
+                                    onClick={() => {
+                                      setShowBaseMenu(false);
+                                      void onSelectBaseBranch(worktree.worktreePath, branch);
+                                    }}
+                                  >
+                                    <span className="header-menu-check">{isActive ? '✓' : ''}</span>
+                                    <span className="base-branch-option-name">{branch}</span>
+                                    {isDefault && (
+                                      <span className="base-branch-default-tag">default</span>
+                                    )}
+                                  </button>
+                                );
+                              })
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
               {renderPrBadge(prResult, onOpenLink, canOpenLinks)}
             </div>
 

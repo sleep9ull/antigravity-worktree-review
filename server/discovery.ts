@@ -21,6 +21,7 @@ import {
   resolveAppDataDir,
 } from './storage.js';
 import {
+  type ActiveViewedSession,
   type DiscoveredWorktree,
   getErrorMessage,
   isRecord,
@@ -916,6 +917,24 @@ function scanRecentAnnotations(appDataDir: string, maxFiles = 80): {
   }
 
   return { annotationCache, sideQuestionIds, viewedCandidates };
+}
+
+export function getMostRecentlyViewedSession(dataDir: string): ActiveViewedSession {
+  const appDataDir = resolveAppDataDir(dataDir);
+  const { sideQuestionIds, viewedCandidates } = scanRecentAnnotations(appDataDir, 24);
+  const top = viewedCandidates.find((v) => !sideQuestionIds.has(v.id));
+  if (!top) {
+    return {
+      conversationId: '',
+      lastViewedMs: 0,
+      annotationMtimeNs: '0',
+    };
+  }
+  return {
+    conversationId: top.id,
+    lastViewedMs: top.lastViewedMs,
+    annotationMtimeNs: top.annotationMtimeNs,
+  };
 }
 
 function asString(value: unknown): string {

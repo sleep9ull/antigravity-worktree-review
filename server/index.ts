@@ -9,10 +9,18 @@ import { z } from 'zod';
 import {
   cleanCandidatePath,
   discoverWorktreesForSession,
+  getMostRecentlyViewedSession,
   isMoreRecentlyViewed,
   listSessions,
 } from './discovery.js';
-import { getFileDiff, getWorktreeStatus, resolveWorktreeInfo, runGitAction } from './git.js';
+import {
+  getFileDiff,
+  getWorktreeStatus,
+  listWorktreeBranches,
+  resolveWorktreeInfo,
+  runGitAction,
+  verifyBaseBranchRef,
+} from './git.js';
 import { getPrStatusForWorktrees } from './github.js';
 import {
   addPinnedWorktree,
@@ -23,6 +31,7 @@ import {
   manageWorktreeVisibility,
   readStopSignal,
   recordStopSignal,
+  setWorktreeBaseBranch,
   updateUiPrefs,
 } from './storage.js';
 import {
@@ -30,6 +39,7 @@ import {
   isRecord,
   type SessionItem,
   type SessionOverview,
+  type StopSignal,
   type WorktreeInfo,
 } from './types.js';
 import { applyPluginUpdate, checkForUpdate, readPluginVersion } from './updater.js';
@@ -113,6 +123,7 @@ async function buildSessionOverview(
     getWorktreeStatus(item.worktreePath, mode, {
       sources: item.sources,
       touchedFiles: item.touchedFiles,
+      preferredBaseBranch: state.baseBranches[item.worktreePath],
     }),
   );
 
@@ -176,6 +187,10 @@ function extractMetaConversationId(extra: unknown): string {
     }
   }
   return '';
+}
+
+function getCurrentStopSignal(dataDirPath: string, conversationId?: string): StopSignal {
+  return readStopSignal(dataDirPath, conversationId, getMostRecentlyViewedSession(dataDirPath));
 }
 
 function formatOverviewText(overview: SessionOverview): string {
@@ -314,7 +329,7 @@ server.registerTool(
     return okResult(formatOverviewText(overview), {
       sessions,
       overview: compactOverview,
-      stopSignal: readStopSignal(dataDir, targetConvId),
+      stopSignal: getCurrentStopSignal(dataDir, targetConvId),
     });
   },
 );
@@ -440,7 +455,7 @@ server.registerTool(
     );
     return okResult(formatOverviewText(overview), {
       overview,
-      stopSignal: readStopSignal(dataDir, conversationId),
+      stopSignal: getCurrentStopSignal(dataDir, conversationId),
     });
   },
 );
@@ -483,11 +498,15 @@ server.registerTool(
     _meta: APP_ONLY,
   },
   async ({ worktreePath, filePath, mode, staged }) => {
+    const info = await resolveWorktreeInfo(worktreePath);
+    const canonicalRoot = info?.worktreePath ?? worktreePath;
+    const preferredBaseBranch = loadState(dataDir).baseBranches[canonicalRoot];
     const diff = await getFileDiff({
       worktreePath,
       filePath,
       mode: mode ?? 'uncommitted',
       staged: Boolean(staged),
+      preferredBaseBranch,
     });
     return okResult(`Loaded diff for ${filePath}.`, { diff });
   },
@@ -527,7 +546,10 @@ server.registerTool(
     _meta: APP_ONLY,
   },
   async (params) => {
-    const result = await runGitAction(params);
+    const info = await resolveWorktreeInfo(params.worktreePath);
+    const canonicalRoot = info?.worktreePath ?? params.worktreePath;
+    const preferredBaseBranch = loadState(dataDir).baseBranches[canonicalRoot];
+    const result = await runGitAction({ ...params, preferredBaseBranch });
     return okResult(result.message, { result });
   },
 );
@@ -636,8 +658,76 @@ server.registerTool(
     _meta: APP_ONLY,
   },
   async ({ conversationId }) => {
-    const signal = readStopSignal(dataDir, conversationId);
+    const signal = getCurrentStopSignal(dataDir, conversationId);
     return okResult('Checked stop signal.', { signal });
+  },
+);
+
+// 13. App-only: list available local/remote branches for a worktree
+server.registerTool(
+  'app_list_branches',
+  {
+    title: 'List Worktree Branches',
+    description:
+      'Internal app tool to list available remote and local branches for aligning a worktree.',
+    inputSchema: {
+      worktreePath: z.string(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ worktreePath }) => {
+    const info = await resolveWorktreeInfo(worktreePath);
+    if (!info) {
+      throw new Error(`Not a valid git worktree: ${worktreePath}`);
+    }
+    const { defaultBase, branches } = await listWorktreeBranches(info.worktreePath);
+    const currentBase = loadState(dataDir).baseBranches[info.worktreePath] ?? null;
+    return okResult(`Found ${branches.length} branch(es) for ${info.repoName}.`, {
+      branchList: {
+        worktreePath: info.worktreePath,
+        branches,
+        defaultBase,
+        currentBase,
+      },
+    });
+  },
+);
+
+// 14. App-only: persist custom comparison base branch for a worktree
+server.registerTool(
+  'app_set_base_branch',
+  {
+    title: 'Set Worktree Base Branch',
+    description:
+      'Internal app tool to set or reset the preferred comparison/pull base branch for a worktree.',
+    inputSchema: {
+      worktreePath: z.string(),
+      baseBranch: z.string().nullable(),
+    },
+    _meta: APP_ONLY,
+  },
+  async ({ worktreePath, baseBranch }) => {
+    const info = await resolveWorktreeInfo(worktreePath);
+    if (!info) {
+      throw new Error(`Not a valid git worktree: ${worktreePath}`);
+    }
+    const trimmed = typeof baseBranch === 'string' ? baseBranch.trim() : '';
+    if (trimmed) {
+      const valid = await verifyBaseBranchRef(info.worktreePath, trimmed);
+      if (!valid) {
+        throw new Error(`Branch ref not found in ${info.repoName}: ${trimmed}`);
+      }
+    }
+    setWorktreeBaseBranch(dataDir, info.worktreePath, trimmed || null);
+    return okResult(
+      trimmed
+        ? `Aligned ${info.repoName} against ${trimmed}.`
+        : `Reset ${info.repoName} base branch to auto-detect.`,
+      {
+        worktreePath: info.worktreePath,
+        baseBranch: trimmed || null,
+      },
+    );
   },
 );
 

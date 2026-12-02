@@ -156,6 +156,9 @@ export interface StopSignal {
   lastStopConvId: string;
   lastStopMs: number;
   lastStopTs: string;
+  activeViewedConvId: string;
+  activeViewedMs: number;
+  activeViewedMtimeNs: string;
 }
 
 export type PluginUpdateStatus = 'up_to_date' | 'update_available' | 'unsupported' | 'error';
@@ -186,4 +189,11 @@ export interface PluginUpdateApplyResult {
   targetTag?: string;
   serverChanged: boolean;
   message: string;
+}
+
+export interface WorktreeBranchList {
+  worktreePath: string;
+  branches: string[];
+  defaultBase: string | null;
+  currentBase: string | null;
 }
